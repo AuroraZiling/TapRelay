@@ -20,13 +20,6 @@ pub(in crate::gui::view) trait LiveElement: Element + Sized {
 }
 impl<E: Element> LiveElement for E {}
 
-impl<E: Element> IntoElement for LiveRegion<E> {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
-
 impl<E: InteractiveElement> InteractiveElement for LiveRegion<E> {
     fn interactivity(&mut self) -> &mut Interactivity {
         self.element.interactivity()

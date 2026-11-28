@@ -33,6 +33,7 @@ fn stable_feeds_use_semantic_order_and_exact_platform_assets() {
     let body = feed().to_string();
     let target = available(select_target(&body, "win", Delivery::Portable, "1.9.9", None).unwrap());
     assert_eq!(target.tag(), "v1.10.0");
+    assert_eq!(target.installed_package_bytes(), None);
     assert_eq!(
         target.portable_url().unwrap(),
         format!("{RELEASES}/download/v1.10.0/TapRelay_1.10.0_Windows_x64.zip")
@@ -48,20 +49,18 @@ fn stable_feeds_use_semantic_order_and_exact_platform_assets() {
         assert!(select_target(&body, channel, Delivery::Installed, "1.0.0", None).is_err());
         let mut data = feed();
         data["Assets"][0]["FileName"] = format!("TapRelay-1.10.0-{channel}-full.nupkg").into();
-        assert!(
-            available(
-                select_target(
-                    &data.to_string(),
-                    channel,
-                    Delivery::Installed,
-                    "1.0.0",
-                    None
-                )
-                .unwrap()
+        let target = available(
+            select_target(
+                &data.to_string(),
+                channel,
+                Delivery::Installed,
+                "1.0.0",
+                None,
             )
-            .portable_url()
-            .is_none()
+            .unwrap(),
         );
+        assert!(target.portable_url().is_none());
+        assert_eq!(target.installed_package_bytes(), Some(3));
     }
     assert!(select_target(&body, "win", Delivery::Installed, "1.0.0", Some("v1.0.1")).is_err());
 }

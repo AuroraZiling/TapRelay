@@ -446,3 +446,27 @@ pub fn display_at_position(x: i32, y: i32) -> Option<(u64, f32)> {
         (dpi_x > 0).then_some((monitor.0 as u64, dpi_x as f32 / 96.))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_releasing_the_left_button_on_our_tray_icon_shows_the_window() {
+        let click = |id: &str, button, button_state| {
+            tray_event(&TrayIconEvent::Click {
+                id: id.into(),
+                position: Default::default(),
+                rect: Default::default(),
+                button,
+                button_state,
+            })
+        };
+        use MouseButton::{Left, Right};
+        use MouseButtonState::{Down, Up};
+        assert_eq!(click(TRAY_ID, Left, Up), Some(DesktopEvent::Show));
+        assert_eq!(click(TRAY_ID, Left, Down), None);
+        assert_eq!(click(TRAY_ID, Right, Up), None);
+        assert_eq!(click("another-icon", Left, Up), None);
+    }
+}

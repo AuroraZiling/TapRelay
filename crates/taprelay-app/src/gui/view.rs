@@ -31,6 +31,7 @@ mod window;
 
 #[derive(Clone)]
 enum Command {
+    CopyDiagnostics,
     App(Action, String),
     Binding(BindingCommand),
     Group(&'static str, String),
@@ -257,6 +258,14 @@ impl AppView {
         self.update_geometry(window);
         self.controller.runtime.consume_ui_input();
         let result = match &command {
+            Command::CopyDiagnostics => {
+                let report = super::presentation::diagnostics::connection_report(
+                    &self.controller.runtime.state,
+                );
+                cx.write_to_clipboard(ClipboardItem::new_string(report));
+                self.controller.say(self.tr("diagnostics.copied"));
+                Ok(())
+            }
             Command::App(action, value) => self.controller.action(&mut self.ui, *action, value),
             Command::Binding(command) => self
                 .controller

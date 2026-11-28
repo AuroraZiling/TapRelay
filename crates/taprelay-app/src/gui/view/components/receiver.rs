@@ -52,8 +52,20 @@ impl AppView {
             })
     }
 
-    pub(in crate::gui::view) fn receiver_actions(&self, cx: &Context<Self>) -> [Button; 2] {
+    pub(in crate::gui::view) fn copy_diagnostics(&self, cx: &Context<Self>) -> Button {
+        self.button(
+            "copy-connection-diagnostics",
+            self.tr("diagnostics.copy"),
+            Command::CopyDiagnostics,
+            false,
+            cx,
+        )
+        .ghost()
+    }
+
+    pub(in crate::gui::view) fn receiver_actions(&self, cx: &Context<Self>) -> [Button; 3] {
         [
+            self.copy_diagnostics(cx),
             self.icon_button(
                 "receiver-refresh",
                 IconName::RefreshCw,

@@ -143,7 +143,6 @@ impl Controller {
                 failure.is_some(),
             );
         }
-        let target = s.selected_target();
         let (key, stage) = if !self.passed {
             let key = if failure.is_some() {
                 keys::STARTUP_ERROR
@@ -222,20 +221,6 @@ impl Controller {
             })
             .unwrap_or(&receiver_none)
             .into();
-        let diagnostics = format!(
-            "Adapter={} · Peripheral={} · Service={} · Advertising={}\nLink={:?} · Subscription={:?} · Input={} · HID={:?}\n{}: {}",
-            s.adapter,
-            s.peripheral,
-            s.service,
-            s.broadcasting,
-            target.map(|t| t.link),
-            target.map(|t| t.subscribed),
-            s.input,
-            s.hid_profile,
-            self.tr(keys::DIAGNOSTICS_INPUTS),
-            self.runtime.matched
-        );
-        ui.diagnostics = diagnostics;
         let keyboard_layout = crate::platform::keyboard_layout();
         if self.previous_bindings != Some((self.runtime.bindings_revision, locale, keyboard_layout))
         {

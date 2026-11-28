@@ -43,7 +43,7 @@ impl ShellFeatures {
     }
 
     pub fn set_tooltip(&self, text: &str) -> windows::core::Result<()> {
-        // tray-icon 0.25.1 omits NIF_GUID in set_tooltip, so the shell cannot find
+        // tray-icon 0.27.0 omits NIF_GUID in set_tooltip, so the shell cannot find
         // our icon. Keep this workaround until upstream applies the GUID there.
         // After Explorer recovery, Desktop's next periodic update restores it.
         let mut data = NOTIFYICONDATAW {

@@ -200,7 +200,7 @@ impl Updates {
         ui.update_dialog_open = self.dialog;
         ui.update_offer = self.target.as_ref().map(|target| UpdateOffer {
             tag: target.tag(),
-            portable: target.portable_url().is_some(),
+            installed_package_bytes: target.installed_package_bytes(),
             show_notes: self.intent == Intent::Manual || self.requested_notes,
             notes_loading: self.notes_task.is_some(),
             notes: self.notes.clone(),

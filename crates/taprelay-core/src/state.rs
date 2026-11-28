@@ -95,6 +95,38 @@ pub fn upsert_target(targets: &mut Vec<Target>, mut target: Target) {
     }
     targets.push(target);
 }
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Snapshot {
+    pub adapter_state: crate::devices::AdapterState,
+    pub discovery: crate::devices::DiscoveryState,
+    pub pairing_handoff: crate::devices::PairingHandoff,
+    pub device_error: Option<crate::devices::DeviceError>,
+    pub activity: TransportActivity,
+    pub adapter: bool,
+    pub peripheral: bool,
+    pub service: bool,
+    pub service_paused: bool,
+    pub profile_switching: bool,
+    pub hid_profile: crate::hid::Profile,
+    pub broadcasting: bool,
+    pub targets: Vec<Target>,
+    pub selected: Option<String>,
+    pub ready: bool,
+    pub hid_suspended: bool,
+    pub generation: u64,
+    pub input: bool,
+    pub last_error: Option<String>,
+}
+
+impl Snapshot {
+    pub fn selected_target(&self) -> Option<&Target> {
+        let selected = self.selected.as_deref()?;
+        self.targets
+            .iter()
+            .find(|target| target.matches_id(selected))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,36 +197,5 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].id, "hid");
         assert_eq!(rows[0].pairing, Knowledge::Yes);
-    }
-}
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Snapshot {
-    pub adapter_state: crate::devices::AdapterState,
-    pub discovery: crate::devices::DiscoveryState,
-    pub pairing_handoff: crate::devices::PairingHandoff,
-    pub device_error: Option<crate::devices::DeviceError>,
-    pub activity: TransportActivity,
-    pub adapter: bool,
-    pub peripheral: bool,
-    pub service: bool,
-    pub service_paused: bool,
-    pub profile_switching: bool,
-    pub hid_profile: crate::hid::Profile,
-    pub broadcasting: bool,
-    pub targets: Vec<Target>,
-    pub selected: Option<String>,
-    pub ready: bool,
-    pub hid_suspended: bool,
-    pub generation: u64,
-    pub input: bool,
-    pub last_error: Option<String>,
-}
-
-impl Snapshot {
-    pub fn selected_target(&self) -> Option<&Target> {
-        let selected = self.selected.as_deref()?;
-        self.targets
-            .iter()
-            .find(|target| target.matches_id(selected))
     }
 }

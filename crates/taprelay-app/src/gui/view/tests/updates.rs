@@ -72,6 +72,7 @@ fn manual_checks_work_when_auto_is_off_and_a_skipped_portable_release_can_be_req
             Some("更快地重新连接上次使用的接收设备。")
         );
         assert_eq!(window.find("update-accept").label(), Some("下载便携版 ZIP"));
+        assert!(window.try_find("update-download-size").is_none());
         window.within("dialog").click("update-skip", cx);
         assert!(!view.read(cx).ui.update_dialog_open);
         assert_eq!(saved().skipped_update_version.as_deref(), Some("v2.3.4"));
@@ -113,6 +114,10 @@ fn installed_update_keeps_its_notes_during_download_and_allows_retry_after_failu
         });
         window.render_frame(cx);
         assert!(!view.read(cx).ui.update_offer.as_ref().unwrap().show_notes);
+        assert_eq!(
+            window.find("update-download-size").label(),
+            Some("Download size: 21.4 MB")
+        );
         assert!(window.try_find(("release-note", 0usize)).is_none());
         window.within("dialog").click("show-update-notes", cx);
         assert!(view.read(cx).ui.update_offer.as_ref().unwrap().show_notes);

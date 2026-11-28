@@ -1,6 +1,6 @@
 use crate::gui::{
     action::Action,
-    presentation::updates::{UpdateOffer, UpdateStatus},
+    presentation::updates::{UpdateOffer, UpdateStatus, download_size},
     typography,
     view::AppView,
 };
@@ -174,7 +174,20 @@ impl AppView {
             return dialog;
         };
         let status = self.ui.update_status;
-        let mut body = self.release_notes(offer, window, cx);
+        let mut body = div()
+            .v_flex()
+            .gap_2()
+            .when_some(offer.installed_package_bytes, |body, bytes| {
+                body.child(
+                    self.caption(
+                        self.tr_object("updates.download_size", &download_size(bytes)),
+                        cx,
+                    )
+                    .id("update-download-size")
+                    .test_support(),
+                )
+            })
+            .child(self.release_notes(offer, window, cx));
         if let UpdateStatus::Downloading(value) = status {
             body = body.child(
                 div()
@@ -204,10 +217,10 @@ impl AppView {
         }
         let mut footer = div().h_flex().gap_2().justify_between().flex_wrap();
         if !status.committing() {
-            let accept = if offer.portable {
-                "updates.portable"
-            } else {
+            let accept = if offer.installed_package_bytes.is_some() {
                 "updates.install"
+            } else {
+                "updates.portable"
             };
             footer = footer
                 .child(

@@ -7,6 +7,33 @@ use gpui_kit::test::TestWindowExt;
 use gpui_kit::{AppContext, TestAppContext};
 
 #[gpui_kit::test]
+fn receiver_page_and_setup_step_copy_connection_diagnostics(cx: &mut TestAppContext) {
+    let (handle, view, _folder) = super::support::open(cx);
+    cx.update_window(handle, |_, window, cx| {
+        for mode in [2, 1] {
+            view.update(cx, |view, cx| {
+                view._pump = gpui_kit::Task::ready(());
+                view.ui.mode = mode;
+                view.ui.page = 2;
+                view.ui.wizard_page = 2;
+                cx.notify();
+            });
+            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("before".into()));
+            window.render_frame(cx);
+            assert_eq!(
+                window.find("copy-connection-diagnostics").label(),
+                Some("Copy diagnostics")
+            );
+            window.click("copy-connection-diagnostics", cx);
+            let report = cx.read_from_clipboard().unwrap().text().unwrap();
+            assert!(report.starts_with("TapRelay "));
+            assert!(report.contains("service published: true"));
+        }
+    })
+    .unwrap();
+}
+
+#[gpui_kit::test]
 fn list_scrollbars_stay_aligned_with_the_viewport_while_content_scrolls(cx: &mut TestAppContext) {
     use crate::gui::presentation::DeviceRow;
     use gpui_kit::{ScrollDelta, Task, VisualTestContext, point, px};

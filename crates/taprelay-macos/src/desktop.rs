@@ -123,7 +123,7 @@ impl Desktop {
         let menu = Menu::with_items(&[&show, &toggle, &quit]).map_err(std::io::Error::other)?;
         let tray = TrayIconBuilder::new()
             .with_tooltip("TapRelay")
-            .with_icon(Icon::from_rgba(icon_rgba(1), 32, 32).map_err(std::io::Error::other)?)
+            .with_icon(tray_icon(1).map_err(std::io::Error::other)?)
             .with_menu(Box::new(menu))
             .build()
             .map_err(std::io::Error::other)?;
@@ -142,7 +142,7 @@ impl Desktop {
         self.toggle.set_text(&labels[if listening { 2 } else { 1 }]);
         self.quit.set_text(&labels[3]);
         let _ = self.tray.set_tooltip(Some(tip));
-        if let Ok(icon) = Icon::from_rgba(icon_rgba(state), 32, 32) {
+        if let Ok(icon) = tray_icon(state) {
             let _ = self.tray.set_icon(Some(icon));
         }
     }
@@ -152,6 +152,9 @@ impl Desktop {
     pub fn notify(&self, title: &str, body: &str) {
         self.notifications.send(title, body);
     }
+}
+fn tray_icon(state: u8) -> Result<Icon, tray_icon::BadIcon> {
+    Icon::from_rgba_with_scale(icon_rgba(state), 32, 32, 2.0)
 }
 pub fn icon_rgba(state: u8) -> Vec<u8> {
     let mut rgba = include_bytes!("../../../resources/taprelay-32.rgba").to_vec();

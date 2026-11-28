@@ -2,9 +2,9 @@ macro_rules! actions {
     ($($variant:ident => $name:literal),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Action { $($variant),+ }
-        impl TryFrom<&str> for Action {
-            type Error = String;
-            fn try_from(value: &str) -> Result<Self, Self::Error> {
+        impl std::str::FromStr for Action {
+            type Err = String;
+            fn from_str(value: &str) -> Result<Self, Self::Err> {
                 match value { $($name => Ok(Self::$variant),)+ _ => Err(format!("Unknown UI action: {value}")) }
             }
         }

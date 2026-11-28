@@ -37,6 +37,10 @@ impl Target {
         format!("{RELEASES}/tag/{}", self.tag())
     }
 
+    pub(crate) fn installed_package_bytes(&self) -> Option<u64> {
+        (self.delivery == Delivery::Installed).then_some(self.asset.Size)
+    }
+
     pub(crate) fn portable_url(&self) -> Option<String> {
         (self.delivery == Delivery::Portable).then(|| {
             format!(
@@ -52,6 +56,7 @@ impl Target {
         Self {
             asset: Arc::new(VelopackAsset {
                 Version: version.to_owned(),
+                Size: 21_400_000,
                 ..Default::default()
             }),
             delivery: if portable {

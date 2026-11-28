@@ -10,7 +10,9 @@ use std::{
 use taprelay_core::{
     command::{COMMAND_TTL, CommandPhase, QueuedCommand},
     passthrough::MAX_INPUT_AGE,
+    state::Snapshot,
 };
+use tokio::sync::watch;
 
 pub fn run() -> Result<()> {
     let mut stdin = BufReader::new(std::io::stdin());
@@ -27,7 +29,7 @@ pub fn run() -> Result<()> {
     else {
         bail!("Bluetooth worker requires initialization");
     };
-    let handle = BleHandle::start(remembered, profile, publish)?;
+    let mut handle = BleHandle::start(remembered, profile, publish)?;
     if let Some(selected) = selected {
         handle.request(Request::Select(selected))?;
         handle.invalidate_commands();
@@ -165,24 +167,22 @@ pub fn run() -> Result<()> {
                 index += 1;
             }
         }
-        let mut state = handle.state.borrow().clone();
-        state.ready &= state.generation == link.generation();
-        let input_available = link.ready() || link.epoch() != 0;
-        if last_status.as_ref() != Some(&(state.clone(), input_available)) {
-            protocol::write(
-                &Message::Status {
-                    state: Box::new(state.clone()),
-                    input_available,
-                },
-                &mut stdout,
-            )?;
-            last_status = Some((state, input_available));
+        // Sampling liveness first leaves a final status readable even if the sender just closed.
+        #[cfg(windows)]
+        let native_stopped = handle.is_finished();
+        if let Some(status) = changed_status(
+            &mut last_status,
+            handle.state.borrow_and_update(),
+            link.generation(),
+            link.ready() || link.epoch() != 0,
+        ) {
+            protocol::write(status, &mut stdout)?;
         }
         if let Some(error) = link.take_failure() {
             protocol::write(&Message::Failure(error), &mut stdout)?;
         }
         #[cfg(windows)]
-        if handle.is_finished() {
+        if native_stopped {
             bail!("Native Bluetooth worker stopped");
         }
         if Instant::now() >= progress_at {
@@ -194,6 +194,43 @@ pub fn run() -> Result<()> {
     link.end();
     drop(handle);
     Ok(())
+}
+
+fn changed_status<'a>(
+    last: &'a mut Option<Message>,
+    native: watch::Ref<'_, Snapshot>,
+    generation: u64,
+    available: bool,
+) -> Option<&'a Message> {
+    let ready = native.ready && native.generation == generation;
+    if let Some(Message::Status {
+        state,
+        input_available,
+    }) = last
+    {
+        let link_changed = state.ready != ready || *input_available != available;
+        let snapshot_changed = native.has_changed() && {
+            // Compare the native fields; readiness on the wire is gated by the link generation.
+            state.ready = native.ready;
+            **state != *native
+        };
+        if snapshot_changed {
+            state.as_mut().clone_from(&native);
+        }
+        state.ready = ready;
+        *input_available = available;
+        if !link_changed && !snapshot_changed {
+            return None;
+        }
+    } else {
+        let mut state = Box::new(native.clone());
+        state.ready = ready;
+        *last = Some(Message::Status {
+            state,
+            input_available: available,
+        });
+    }
+    last.as_ref()
 }
 
 // Pump Core Bluetooth once per bounded IPC batch, not once per mouse sample.
@@ -218,6 +255,61 @@ fn command_batch(commands: &mpsc::Receiver<Command>) -> Option<impl Iterator<Ite
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idle_and_same_value_watch_updates_preserve_the_cached_status() {
+        let (tx, mut rx) = watch::channel(Snapshot {
+            generation: 1,
+            ready: true,
+            targets: vec![taprelay_core::state::Target::default()],
+            ..Default::default()
+        });
+        let mut last = None;
+        let mut poll = |generation, available| {
+            changed_status(&mut last, rx.borrow_and_update(), generation, available).map(|status| {
+                let Message::Status {
+                    state,
+                    input_available,
+                } = status
+                else {
+                    unreachable!()
+                };
+                (state.ready, *input_available, state.targets.as_ptr())
+            })
+        };
+        let (ready, available, targets) = poll(1, false).unwrap();
+        assert!(ready && !available);
+        assert!(poll(1, false).is_none());
+        tx.send_modify(|_| {});
+        assert!(poll(1, false).is_none());
+        assert_eq!(poll(1, true), Some((true, true, targets)));
+        assert_eq!(poll(2, true), Some((false, true, targets)));
+        tx.send_modify(|s| s.ready = false);
+        assert!(poll(2, true).is_none());
+        tx.send_modify(|s| s.ready = true);
+        assert!(poll(2, true).is_none());
+        assert_eq!(poll(1, true), Some((true, true, targets)));
+        tx.send_modify(|s| s.ready = false);
+        assert_eq!(poll(1, true), Some((false, true, targets)));
+        assert_eq!(poll(1, false), Some((false, false, targets)));
+    }
+
+    #[test]
+    fn a_final_native_status_is_delivered_once_after_the_sender_closes() {
+        let (tx, mut rx) = watch::channel(Snapshot::default());
+        let mut last = None;
+        assert!(changed_status(&mut last, rx.borrow_and_update(), 1, false).is_some());
+        tx.send_modify(|s| s.last_error = Some("native worker failed".into()));
+        drop(tx);
+        let Some(Message::Status { state, .. }) =
+            changed_status(&mut last, rx.borrow_and_update(), 1, false)
+        else {
+            panic!("missing final status")
+        };
+        assert_eq!(state.last_error.as_deref(), Some("native worker failed"));
+        assert!(changed_status(&mut last, rx.borrow_and_update(), 1, false).is_none());
+    }
+
     #[test]
     fn idle_batch_is_empty_and_disconnection_ends_the_worker() {
         let (tx, rx) = mpsc::channel();

@@ -63,7 +63,7 @@ The macOS port is [still in progress](docs/migration-progress.md).
 
 ### Check for updates
 
-TapRelay checks for stable releases shortly after startup and every 24 hours while running. Under **Settings → About**, you can turn off automatic checks or check manually at any time. When an update is offered, you can read its release notes before deciding. Only after you confirm does an installed copy download that version, save your settings and restart. A Windows portable copy opens the ZIP for that version instead; quit TapRelay before replacing the executable.
+TapRelay checks for stable releases shortly after startup and every 24 hours while running. Under **Settings → About**, you can turn off automatic checks or check manually at any time. When an update is offered, you can read its release notes before deciding. An installed copy shows the download size and waits for confirmation before downloading that version, saving your settings and restarting. A Windows portable copy opens the ZIP for that version instead; quit TapRelay before replacing the executable.
 
 **Remind me later** dismisses this offer until the next check. **Skip this version** suppresses automatic reminders for that version only; a manual check still shows it.
 
@@ -73,6 +73,7 @@ TapRelay checks for stable releases shortly after startup and every 24 hours whi
 - On macOS, open their folders from Settings.
 - The default log level is `info`. To record more detail when troubleshooting, run `TapRelay.exe --log-level debug`. Available levels are `off`, `error`, `warn`, `info`, `debug`, and `trace`.
 - A device shown as paired or connected in system Bluetooth settings may not yet be able to receive TapRelay commands. If TapRelay reports that the session is not ready, connect to your computer from the receiver's Bluetooth settings, then check the status in TapRelay again.
+- When reporting a connection problem, choose **Copy diagnostics** on the receiver page or startup error screen and paste the summary into your report. It includes Bluetooth and HID status, but no device names, addresses or input history.
 
 ## ⚠️ Limitations
 

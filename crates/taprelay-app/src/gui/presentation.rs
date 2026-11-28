@@ -1,3 +1,4 @@
+pub(crate) mod diagnostics;
 pub(crate) mod input;
 pub(crate) mod receiver;
 pub(crate) mod startup;
@@ -202,7 +203,6 @@ pub(super) struct Presentation {
     pub device_selected: bool,
     pub stage: String,
     pub stage_detail: String,
-    pub diagnostics: String,
     pub problem: String,
     pub problem_retry_allowed: bool,
     pub problem_busy: bool,

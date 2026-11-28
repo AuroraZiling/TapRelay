@@ -88,6 +88,9 @@ impl AppView {
                             cx,
                         ))
                     })
+                    .when(!self.ui.problem.is_empty(), |row| {
+                        row.child(self.copy_diagnostics(cx))
+                    })
                     .child(self.app_button("startup-quit", "common.quit", Action::Quit, false, cx)),
             )
             .into_any_element()

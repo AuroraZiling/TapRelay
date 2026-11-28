@@ -78,15 +78,6 @@ impl AppView {
     }
 
     fn release_notes(&self, offer: &UpdateOffer, window: &Window, cx: &Context<Self>) -> Div {
-        if !offer.show_notes {
-            return div().child(self.app_button(
-                "show-update-notes",
-                "updates.show_notes",
-                Action::LoadUpdateNotes,
-                false,
-                cx,
-            ));
-        }
         let notes = offer
             .notes
             .as_ref()
@@ -174,24 +165,24 @@ impl AppView {
             return dialog;
         };
         let status = self.ui.update_status;
-        let mut body = div()
-            .v_flex()
-            .gap_2()
-            .when_some(offer.installed_package_bytes, |body, bytes| {
-                body.child(
-                    self.caption(
-                        self.tr_object("updates.download_size", &download_size(bytes)),
-                        cx,
+        let mut body = div().v_flex().gap_2();
+        if !status.committing() {
+            body = body
+                .when_some(offer.installed_package_bytes, |body, bytes| {
+                    body.child(
+                        self.caption(
+                            self.tr_object("updates.download_size", &download_size(bytes)),
+                            cx,
+                        )
+                        .id("update-download-size")
+                        .test_support(),
                     )
-                    .id("update-download-size")
-                    .test_support(),
-                )
-            })
-            .child(self.release_notes(offer, window, cx));
+                })
+                .child(self.release_notes(offer, window, cx));
+        }
         if let UpdateStatus::Downloading(value) = status {
             body = body.child(
                 div()
-                    .mt_2()
                     .v_flex()
                     .gap_1()
                     .child(
@@ -216,7 +207,9 @@ impl AppView {
             body = body.child(self.error(&self.update_status_text(), cx));
         }
         let mut footer = div().h_flex().gap_2().justify_between().flex_wrap();
-        if !status.committing() {
+        if status.committing() {
+            footer = footer.hidden();
+        } else {
             let accept = if offer.installed_package_bytes.is_some() {
                 "updates.install"
             } else {
@@ -260,7 +253,8 @@ impl AppView {
             footer,
         );
         let weak = cx.entity().downgrade();
-        self.centered_dialog(dialog, 35., content, window, cx)
+        let width = if status.committing() { 28. } else { 35. };
+        self.centered_dialog(dialog, width, content, window, cx)
             .overlay_closable(false)
             .close_button(false)
             .on_ok(|_, _, _| false)

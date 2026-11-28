@@ -26,7 +26,6 @@ impl UpdateStatus {
 pub(crate) struct UpdateOffer {
     pub tag: String,
     pub installed_package_bytes: Option<u64>,
-    pub show_notes: bool,
     pub notes_loading: bool,
     pub notes: Option<Arc<Notes>>,
 }

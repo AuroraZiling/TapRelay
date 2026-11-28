@@ -94,7 +94,6 @@ pub(super) fn open_with_config(
         None,
     )
     .unwrap();
-    controller.passed = true;
     controller.hidden = false;
     controller.startup_pending = false;
     let (handle, view) = cx.update(|cx| {
@@ -110,6 +109,9 @@ pub(super) fn open_with_config(
             |window, cx| {
                 cx.new(|cx| {
                     let mut view = AppView::new(controller, Default::default(), window, cx);
+                    // The first macOS permission sample is not a grant that should restart Bluetooth.
+                    view.controller.passed = true;
+                    view.controller.sync(&mut view.ui);
                     view.ui.mode = 2;
                     view
                 })

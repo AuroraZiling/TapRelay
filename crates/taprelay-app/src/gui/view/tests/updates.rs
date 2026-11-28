@@ -1,7 +1,7 @@
 use super::support::open_sized;
 use crate::{
     config::Config,
-    gui::presentation::updates::UpdateStatus,
+    gui::{action::Action, presentation::updates::UpdateStatus},
     updates::{Notes, Target},
 };
 use gpui_kit::{AppContext, Role, Task, TestAppContext, test::TestWindowExt};
@@ -95,7 +95,7 @@ fn manual_checks_work_when_auto_is_off_and_a_skipped_portable_release_can_be_req
 }
 
 #[gpui_kit::test]
-fn installed_update_keeps_its_notes_during_download_and_allows_retry_after_failure(
+fn installed_update_shows_notes_before_confirmation_and_progress_until_failure(
     cx: &mut TestAppContext,
 ) {
     let (handle, view, _folder) = open_sized(cx, 840., 620.);
@@ -113,14 +113,11 @@ fn installed_update_keeps_its_notes_during_download_and_allows_retry_after_failu
             cx.notify();
         });
         window.render_frame(cx);
-        assert!(!view.read(cx).ui.update_offer.as_ref().unwrap().show_notes);
         assert_eq!(
             window.find("update-download-size").label(),
             Some("Download size: 21.4 MB")
         );
-        assert!(window.try_find(("release-note", 0usize)).is_none());
-        window.within("dialog").click("show-update-notes", cx);
-        assert!(view.read(cx).ui.update_offer.as_ref().unwrap().show_notes);
+        assert!(window.try_find("show-update-notes").is_none());
         assert_eq!(
             window.find(("release-note", 0usize)).label(),
             Some("Improvements")
@@ -168,6 +165,13 @@ fn installed_update_keeps_its_notes_during_download_and_allows_retry_after_failu
             window.find("update-progress-label").role(),
             Some(Role::Status)
         );
+        assert_eq!(
+            window.find("update-progress-label").label(),
+            Some("Downloading update - 0%")
+        );
+        assert!(window.try_find("show-update-notes").is_none());
+        assert!(window.try_find(("release-note", 0usize)).is_none());
+        assert!(window.try_find("update-download-size").is_none());
         assert!(window.try_find("update-accept").is_none());
         window.press("escape", cx);
         assert!(view.read(cx).ui.update_dialog_open);
@@ -209,6 +213,9 @@ fn confirmed_update_dialog_opens_and_retries_before_bluetooth_is_ready(cx: &mut 
         cx.set_reduce_motion(true);
         view.update(cx, |v, cx| {
             v._pump = Task::ready(());
+            v.controller
+                .action(&mut v.ui, Action::Language, "zh-CN")
+                .unwrap();
             v.controller.passed = false;
             v.ui.mode = 0;
             v.controller.offer_update_for_test(
@@ -225,7 +232,7 @@ fn confirmed_update_dialog_opens_and_retries_before_bluetooth_is_ready(cx: &mut 
 
         view.update(cx, |v, cx| {
             v.controller
-                .action(&mut v.ui, crate::gui::action::Action::AcceptUpdate, "")
+                .action(&mut v.ui, Action::AcceptUpdate, "")
                 .unwrap();
             v.effects(window, cx);
             cx.notify();
@@ -239,6 +246,11 @@ fn confirmed_update_dialog_opens_and_retries_before_bluetooth_is_ready(cx: &mut 
             window.find("update-progress-label").role(),
             Some(Role::Status)
         );
+        assert_eq!(
+            window.find("update-progress-label").label(),
+            Some("正在下载更新 - 0%")
+        );
+        assert!(window.try_find("update-release-link").is_none());
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         while view.read(cx).ui.update_status != UpdateStatus::DownloadFailed {
             assert!(std::time::Instant::now() < deadline);

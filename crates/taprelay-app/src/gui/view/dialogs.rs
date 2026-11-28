@@ -82,13 +82,7 @@ impl AppView {
         if next == 0 {
             return;
         }
-        if next == 3
-            && self
-                .ui
-                .update_offer
-                .as_ref()
-                .is_some_and(|offer| offer.show_notes)
-        {
+        if next == 3 && !self.ui.update_status.committing() {
             let _ = self.controller.action(
                 &mut self.ui,
                 crate::gui::action::Action::LoadUpdateNotes,

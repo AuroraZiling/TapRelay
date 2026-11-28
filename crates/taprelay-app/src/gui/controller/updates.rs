@@ -201,7 +201,6 @@ impl Updates {
         ui.update_offer = self.target.as_ref().map(|target| UpdateOffer {
             tag: target.tag(),
             installed_package_bytes: target.installed_package_bytes(),
-            show_notes: self.intent == Intent::Manual || self.requested_notes,
             notes_loading: self.notes_task.is_some(),
             notes: self.notes.clone(),
         });

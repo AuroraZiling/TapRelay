@@ -72,7 +72,9 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: windows-release
-      - run: cargo rustc --release --locked -p taprelay-app -- -C target-feature=+crt-static
+      - run: cargo rustc --release --locked -p taprelay-app --bin taprelay -- -C target-feature=+crt-static
+        env:
+          RUST_MIN_STACK: '268435456'
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: '10.0.x'
@@ -135,7 +137,7 @@ jobs:
     permissions:
       contents: read
     env:
-      MACOSX_DEPLOYMENT_TARGET: '13.0'
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

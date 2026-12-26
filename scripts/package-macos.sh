@@ -38,8 +38,8 @@ case $target in
     x86_64-apple-darwin) asset_arch=x64; binary_arch=x86_64 ;;
     *) echo "Unsupported macOS target: $target" >&2; exit 2 ;;
 esac
-# Keep the binary and bundle aligned with the SMAppService baseline.
-export MACOSX_DEPLOYMENT_TARGET=13.0
+# Keep the binary and bundle aligned with the Native Shell baseline.
+export MACOSX_DEPLOYMENT_TARGET=14.0
 version=${TAPRELAY_VERSION:-$(sed -n '/\[workspace.package\]/,/^\[/s/^version = "\([^"]*\)"/\1/p' Cargo.toml)}
 [[ $version =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo "Version must use X.Y.Z" >&2; exit 1; }
 if [[ $mode == distribution ]]; then

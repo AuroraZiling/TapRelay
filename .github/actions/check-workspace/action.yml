@@ -12,7 +12,13 @@ runs:
       shell: bash
     - run: cargo build --workspace --locked
       shell: bash
+      env:
+        RUST_MIN_STACK: '268435456'
     - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       shell: bash
+      env:
+        RUST_MIN_STACK: '268435456'
     - run: cargo test --workspace --locked
       shell: bash
+      env:
+        RUST_MIN_STACK: '268435456'

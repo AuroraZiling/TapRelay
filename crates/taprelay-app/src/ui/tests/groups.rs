@@ -425,3 +425,192 @@ fn creates_selects_removes_and_deletes_an_application_group_through_controls() {
     let saved = Config::load(&session.path().join("config.json")).unwrap();
     assert!(saved.foreground_app_rules.groups.is_empty());
 }
+
+#[test]
+fn group_editor_reuses_loaded_app_icons_and_tracks_updates_and_eviction() {
+    let app_path = if cfg!(target_os = "macos") {
+        "/Applications/Editor.app"
+    } else {
+        r"C:\Apps\Editor.exe"
+    };
+    let other_path = if cfg!(target_os = "macos") {
+        "/Applications/Browser.app"
+    } else {
+        r"C:\Apps\Browser.exe"
+    };
+    let mut config = Config::default();
+    config.foreground_app_rules.groups.insert(
+        "work".into(),
+        ForegroundAppGroup {
+            name: "Work".into(),
+            foreground_apps: vec![app_path.into()],
+        },
+    );
+
+    let mut session = open_with_config(900.0, 500.0, config, None);
+    session.settle();
+    session.app.press("id:0-2").unwrap();
+    session.settle();
+    session.app.press("id:group-edit-work").unwrap();
+    session.settle();
+
+    session.handle.update(false, move |controller, ui| {
+        controller
+            .foreground_app_icons
+            .borrow_mut()
+            .insert_for_test(
+                app_path,
+                Some("Editor"),
+                Some(crate::platform::IconPixels {
+                    size: 2,
+                    rgba: vec![255; 16],
+                }),
+            );
+        ui.groups.icon_revision = ui.groups.icon_revision.wrapping_add(1);
+    });
+    session.app.run_for(std::time::Duration::ZERO).unwrap();
+
+    let before = session
+        .handle
+        .with(|ctx| ctx.icon_src_build_count_for_test());
+    let first_src = session
+        .handle
+        .with(move |ctx| ctx.foreground_icon(app_path))
+        .expect("loaded app icon should produce an ImageSrc");
+    assert_eq!(before, 1);
+    assert_eq!(
+        session.handle.with(|ctx| ctx.cached_icon_count_for_test()),
+        1
+    );
+
+    // Editing the unrelated group name must not rebuild the cached ImageSrc.
+    session.app.type_text("id:group-name", "A").unwrap();
+    session.app.type_text("id:group-name", "B").unwrap();
+    session.app.type_text("id:group-name", "C").unwrap();
+    session.app.run_for(std::time::Duration::ZERO).unwrap();
+    assert_eq!(
+        session.handle.read(|_, ui| ui.groups.selected_name.clone()),
+        "WorkABC"
+    );
+    assert_eq!(
+        session
+            .handle
+            .with(|ctx| ctx.icon_src_build_count_for_test()),
+        1
+    );
+
+    // Routine timer ticks must not rebuild the cached ImageSrc either.
+    session
+        .app
+        .run_for(std::time::Duration::from_millis(120))
+        .unwrap();
+    assert_eq!(
+        session
+            .handle
+            .with(|ctx| ctx.icon_src_build_count_for_test()),
+        1
+    );
+
+    // Another app loading advances `icon_revision`, but unchanged pixels reuse the same ImageSrc.
+    session.handle.update(false, move |controller, ui| {
+        controller
+            .foreground_app_icons
+            .borrow_mut()
+            .insert_for_test(
+                other_path,
+                Some("Browser"),
+                Some(crate::platform::IconPixels {
+                    size: 2,
+                    rgba: vec![64; 16],
+                }),
+            );
+        ui.groups.icon_revision = ui.groups.icon_revision.wrapping_add(1);
+    });
+    session.app.run_for(std::time::Duration::ZERO).unwrap();
+    assert_eq!(
+        session
+            .handle
+            .with(|ctx| ctx.icon_src_build_count_for_test()),
+        1
+    );
+    let reused_src = session
+        .handle
+        .with(move |ctx| ctx.foreground_icon(app_path))
+        .expect("icon should remain available");
+    assert_eq!(reused_src, first_src);
+
+    // Replacing the app's pixel resource must mint a fresh ImageSrc.
+    session.handle.update(false, move |controller, ui| {
+        controller
+            .foreground_app_icons
+            .borrow_mut()
+            .insert_for_test(
+                app_path,
+                Some("Editor"),
+                Some(crate::platform::IconPixels {
+                    size: 2,
+                    rgba: vec![128; 16],
+                }),
+            );
+        ui.groups.icon_revision = ui.groups.icon_revision.wrapping_add(1);
+    });
+    session.app.run_for(std::time::Duration::ZERO).unwrap();
+    assert_eq!(
+        session
+            .handle
+            .with(|ctx| ctx.icon_src_build_count_for_test()),
+        2
+    );
+    let updated_src = session
+        .handle
+        .with(move |ctx| ctx.foreground_icon(app_path))
+        .expect("updated icon should produce a new ImageSrc");
+    assert_ne!(updated_src, first_src);
+
+    // Evicting the app from IconCache must prune the UI cache and fall back to None.
+    session.handle.update(false, move |controller, ui| {
+        controller
+            .foreground_app_icons
+            .borrow_mut()
+            .remove_for_test(app_path);
+        ui.groups.icon_revision = ui.groups.icon_revision.wrapping_add(1);
+    });
+    session.app.run_for(std::time::Duration::ZERO).unwrap();
+    assert_eq!(
+        session.handle.with(|ctx| ctx.cached_icon_count_for_test()),
+        0
+    );
+    assert!(
+        session
+            .handle
+            .with(move |ctx| ctx.foreground_icon(app_path))
+            .is_none()
+    );
+
+    // Re-inserting pixels after eviction constructs a new ImageSrc cleanly.
+    session.handle.update(false, move |controller, ui| {
+        controller
+            .foreground_app_icons
+            .borrow_mut()
+            .insert_for_test(
+                app_path,
+                Some("Editor"),
+                Some(crate::platform::IconPixels {
+                    size: 2,
+                    rgba: vec![200; 16],
+                }),
+            );
+        ui.groups.icon_revision = ui.groups.icon_revision.wrapping_add(1);
+    });
+    session.app.run_for(std::time::Duration::ZERO).unwrap();
+    assert_eq!(
+        session
+            .handle
+            .with(|ctx| ctx.icon_src_build_count_for_test()),
+        3
+    );
+    assert_eq!(
+        session.handle.with(|ctx| ctx.cached_icon_count_for_test()),
+        1
+    );
+}

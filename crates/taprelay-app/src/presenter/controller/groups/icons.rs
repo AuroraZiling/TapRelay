@@ -210,9 +210,41 @@ impl IconCache {
     }
 
     pub fn image(&self, path: &str) -> Option<Arc<IconPixels>> {
-        self.images
-            .peek(&executable_identity(path))
-            .and_then(|entry| entry.image.clone())
+        self.image_by_identity(&executable_identity(path))
+    }
+
+    pub fn image_by_identity(&self, key: &str) -> Option<Arc<IconPixels>> {
+        self.images.peek(key).and_then(|entry| entry.image.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_for_test(
+        &mut self,
+        path: &str,
+        name: Option<&str>,
+        icon: Option<IconPixels>,
+    ) {
+        let key = executable_identity(path);
+        self.pending.remove(&key);
+        self.images.put(
+            key,
+            Entry {
+                image: icon.map(Arc::new),
+                icon_loaded: true,
+                name: name.map(str::to_owned),
+                missing: false,
+                fresh: true,
+                loaded_at: Some(Instant::now()),
+                source: None,
+            },
+        );
+    }
+
+    #[cfg(test)]
+    pub(crate) fn remove_for_test(&mut self, path: &str) {
+        let key = executable_identity(path);
+        self.pending.remove(&key);
+        self.images.pop(&key);
     }
 
     /// Windows rechecks on editor open; macOS reuses metadata for up to a minute.

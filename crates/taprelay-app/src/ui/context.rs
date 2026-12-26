@@ -112,6 +112,14 @@ impl EditorFocus {
     }
 }
 
+struct SharedIconRgba(std::sync::Arc<crate::platform::IconPixels>);
+
+impl AsRef<[u8]> for SharedIconRgba {
+    fn as_ref(&self) -> &[u8] {
+        &self.0.rgba
+    }
+}
+
 struct UiState {
     controller: Controller,
     elements: HashMap<String, ElementRef>,
@@ -124,6 +132,8 @@ struct UiState {
     last_dark: Option<bool>,
     last_progress_message: String,
     last_input_count: Option<u64>,
+    last_icon_revision: i32,
+    icon_sources: HashMap<String, (std::sync::Arc<crate::platform::IconPixels>, ImageSrc)>,
     group_focus_request: i32,
     mapping_focus_request: i32,
     group_editor_focus: Option<EditorFocus>,
@@ -132,6 +142,8 @@ struct UiState {
     pending_focus: Option<String>,
     auto_pump: bool,
     quitting: bool,
+    #[cfg(test)]
+    icon_src_builds: usize,
 }
 
 pub(crate) struct ShutdownStart {
@@ -143,6 +155,7 @@ struct SyncPlan {
     recording: bool,
     saving_scopes: BTreeSet<FunctionId>,
     scope_assignments: Option<BTreeMap<FunctionId, BTreeSet<String>>>,
+    icon_revision: Option<i32>,
     mica_active: bool,
     active_dialog: u8,
     dark_change: Option<bool>,
@@ -161,6 +174,7 @@ pub struct UiContext {
     pub recording: Signal<bool>,
     pub saving_scopes: Signal<BTreeSet<FunctionId>>,
     pub scope_assignments: Signal<BTreeMap<FunctionId, BTreeSet<String>>>,
+    pub icon_revision: Signal<i32>,
     pub sidebar_collapsed: Signal<bool>,
     pub mica_active: Signal<bool>,
     pub viewport_width: Signal<f32>,
@@ -193,12 +207,14 @@ impl UiContext {
             .assignments
             .clone();
         let initial_dialog = dialogs::compute_active_dialog(&initial_ui, &controller);
+        let initial_icon_revision = initial_ui.groups.icon_revision;
 
         let ctx = Self {
             ui: signal(initial_ui),
             recording: signal(is_recording),
             saving_scopes: signal(BTreeSet::new()),
             scope_assignments: signal(initial_scopes),
+            icon_revision: signal(initial_icon_revision),
             sidebar_collapsed: signal(sidebar_collapsed),
             mica_active: signal(mica),
             viewport_width: signal(initial_width),
@@ -217,6 +233,8 @@ impl UiContext {
                 last_dark: None,
                 last_progress_message: String::new(),
                 last_input_count: None,
+                last_icon_revision: initial_icon_revision,
+                icon_sources: HashMap::new(),
                 group_focus_request: 0,
                 mapping_focus_request: 0,
                 group_editor_focus: None,
@@ -225,6 +243,8 @@ impl UiContext {
                 pending_focus: None,
                 auto_pump: true,
                 quitting: false,
+                #[cfg(test)]
+                icon_src_builds: 0,
             })),
         };
         let plan = ctx.prepare_sync(ctx.ui.get_untracked());
@@ -623,18 +643,49 @@ impl UiContext {
         self.tr_args(key, &[("device", device)])
     }
 
+    #[cfg(test)]
+    pub(crate) fn icon_src_build_count_for_test(&self) -> usize {
+        self.inner.borrow().icon_src_builds
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cached_icon_count_for_test(&self) -> usize {
+        self.inner.borrow().icon_sources.len()
+    }
+
     pub fn foreground_icon(&self, path: &str) -> Option<ImageSrc> {
-        let _revision = self.ui.with(|ui| ui.groups.icon_revision);
-        let state = self.inner.borrow();
-        let mut icons = state.controller.foreground_app_icons.borrow_mut();
-        icons.request(path);
-        icons.image(path).map(|pixels| {
-            taprelay_ui::raster_image_from_rgba(pixels.size, pixels.size, pixels.rgba.clone())
-        })
+        let _revision = self.icon_revision.get();
+        let key = taprelay_core::foreground_app::executable_identity(path);
+        let mut state = self.inner.borrow_mut();
+        let pixels = {
+            let mut icons = state.controller.foreground_app_icons.borrow_mut();
+            icons.request(path);
+            icons.image(path)
+        };
+        let Some(pixels) = pixels else {
+            state.icon_sources.remove(&key);
+            return None;
+        };
+        if let Some((cached_pixels, cached_src)) = state.icon_sources.get(&key)
+            && std::sync::Arc::ptr_eq(cached_pixels, &pixels)
+        {
+            return Some(cached_src.clone());
+        }
+        #[cfg(test)]
+        {
+            state.icon_src_builds += 1;
+        }
+        let src = taprelay_ui::raster_image_from_rgba(
+            pixels.size,
+            pixels.size,
+            SharedIconRgba(std::sync::Arc::clone(&pixels)),
+        );
+        state.icon_sources.insert(key, (pixels, src.clone()));
+        Some(src)
     }
 
     pub fn foreground_app_name(&self, path: &str, request_icon: bool) -> Option<String> {
-        let _revision = self.ui.with(|ui| ui.groups.icon_revision);
+        let _revision = self.icon_revision.get();
         let state = self.inner.borrow();
         let mut icons = state.controller.foreground_app_icons.borrow_mut();
         if request_icon {
@@ -646,7 +697,7 @@ impl UiContext {
     }
 
     pub fn foreground_app_missing(&self, path: &str) -> bool {
-        let _revision = self.ui.with(|ui| ui.groups.icon_revision);
+        let _revision = self.icon_revision.get();
         let state = self.inner.borrow();
         let icons = state.controller.foreground_app_icons.borrow();
         icons.missing(path)
@@ -933,6 +984,19 @@ impl UiContext {
             (pulses, false)
         };
 
+        let icon_revision = if ui.groups.icon_revision != state.last_icon_revision {
+            state.last_icon_revision = ui.groups.icon_revision;
+            let icons = state.controller.foreground_app_icons.borrow();
+            state.icon_sources.retain(|key, (cached_pixels, _)| {
+                icons
+                    .image_by_identity(key)
+                    .is_some_and(|current| std::sync::Arc::ptr_eq(&current, cached_pixels))
+            });
+            Some(ui.groups.icon_revision)
+        } else {
+            None
+        };
+
         let recording = state.controller.recording();
         if !recording {
             state.cancel_rect_in_window = None;
@@ -943,6 +1007,7 @@ impl UiContext {
             recording,
             saving_scopes,
             scope_assignments,
+            icon_revision,
             mica_active: state.controller.mica_active(),
             active_dialog: next_dialog,
             dark_change,
@@ -969,6 +1034,7 @@ impl UiContext {
         let recording = plan.recording;
         let saving_scopes = plan.saving_scopes;
         let scope_assignments = plan.scope_assignments;
+        let icon_revision = plan.icon_revision;
         let mica_active = plan.mica_active;
         let active_dialog = plan.active_dialog;
 
@@ -978,6 +1044,9 @@ impl UiContext {
             self.saving_scopes.set(saving_scopes);
             if let Some(scopes) = scope_assignments {
                 self.scope_assignments.set(scopes);
+            }
+            if let Some(revision) = icon_revision {
+                self.icon_revision.set(revision);
             }
             self.mica_active.set(mica_active);
             self.active_dialog.set(active_dialog);

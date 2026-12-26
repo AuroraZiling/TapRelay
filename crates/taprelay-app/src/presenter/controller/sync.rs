@@ -209,6 +209,7 @@ impl Controller {
         ui.stage = stage;
         ui.ready = s.ready && !s.profile_switching && key != keys::RECEIVER_SUSPENDED;
         ui.listening = self.runtime.listening;
+        ui.passthrough = key == keys::RECEIVER_PASSTHROUGH;
         ui.state_color = if (!self.passed && failure.is_some()) || key == "fault" {
             3
         } else {
@@ -272,17 +273,6 @@ impl Controller {
                         }
                     })
                     .collect::<Vec<_>>();
-                if config.enabled {
-                    for shortcut in &config.shortcuts {
-                        let keys = input::shortcut_labels(self.locale(), shortcut);
-                        summary.push(BindingRow {
-                            text: keys.join("+"),
-                            function_name: self.tr(definition.name_key),
-                            keys: keys.into_iter().collect::<Vec<String>>(),
-                            enabled: true,
-                        });
-                    }
-                }
                 let row = FunctionBindingRow {
                     scope_label: self
                         .runtime
@@ -308,20 +298,43 @@ impl Controller {
                     pending: false,
                     shortcuts,
                 };
-                rows.push(row);
-            }
-            ui.binding.rows = rows;
-            for mapping in &self.runtime.config.custom_mappings {
-                if mapping.enabled {
-                    for shortcut in &mapping.shortcuts {
-                        let keys = input::shortcut_labels(self.locale(), shortcut);
+                if row.enabled {
+                    for shortcut in &row.shortcuts {
                         summary.push(BindingRow {
-                            text: keys.join("+"),
-                            function_name: mapping.name.clone(),
-                            keys: keys.into_iter().collect::<Vec<String>>(),
+                            id: format!("{}-{}", row.id, shortcut.slot),
+                            text: shortcut.text.clone(),
+                            keys: shortcut.keys.clone(),
+                            function_name: row.gestures[0].action.clone(),
+                            hold: row
+                                .gestures
+                                .get(1)
+                                .map(|g| g.action.clone())
+                                .unwrap_or_default(),
+                            scope: if row.scope_editable {
+                                row.scope_label.clone()
+                            } else {
+                                self.tr(keys::OVERVIEW_LOCAL)
+                            },
+                            output: Vec::new(),
                             enabled: true,
                         });
                     }
+                }
+                rows.push(row);
+            }
+            ui.binding.rows = rows;
+            for mapping in ui.mapping.rows.iter().filter(|row| row.enabled) {
+                for (slot, keys) in mapping.input.iter().enumerate() {
+                    summary.push(BindingRow {
+                        id: format!("mapping-{}-{slot}", mapping.id),
+                        text: keys.join("+"),
+                        keys: keys.clone(),
+                        function_name: mapping.name.clone(),
+                        hold: String::new(),
+                        scope: mapping.scope.clone(),
+                        output: mapping.output.clone(),
+                        enabled: true,
+                    });
                 }
             }
             ui.bindings = summary;

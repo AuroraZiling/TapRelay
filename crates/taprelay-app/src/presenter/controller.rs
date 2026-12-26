@@ -275,6 +275,16 @@ impl Controller {
         notice: Option<crate::runtime::passthrough::Notice>,
         ui: &Presentation,
     ) {
+        if notice.is_some() {
+            self.overlay.exit_shortcut = self
+                .runtime
+                .config
+                .functions
+                .get(&FunctionId::AppTogglePassthrough)
+                .filter(|binding| binding.enabled)
+                .and_then(|binding| binding.shortcuts.first())
+                .cloned();
+        }
         self.overlay.update_with_shell(
             &self.desktop,
             notice,

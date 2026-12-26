@@ -10,7 +10,7 @@ pub mod wizard;
 use crate::presenter::action::Action;
 use nsh_core::prelude::*;
 use taprelay_ui::{
-    ActionAlert, Button, IconName, ShimmerText, StatusCard, StatusTone, Tag, adaptive_color,
+    ActionAlert, Button, IconName, ShimmerText, StatusTone, Tag, adaptive_color,
     typography::DESCRIPTION,
 };
 
@@ -257,96 +257,15 @@ pub(crate) fn render_receiver_actions(ctx: &UiContext) -> Vec<AnyElement> {
     ]
 }
 
-pub(crate) fn render_receiver_status_card(ctx: &UiContext) -> AnyElement {
+pub(crate) fn render_test_button(ctx: &UiContext) -> Button {
     let ui = ctx.ui;
-    let device_name = computed(move || SharedString::from(ui.with(|u| u.device_name.clone())));
-    let stage = computed(move || SharedString::from(ui.with(|u| u.stage.clone())));
-    let tone = computed(move || status_tone(ui.with(|u| u.state_color)));
-    let listening = computed(move || ui.with(|u| u.listening));
-    let busy = computed(move || ui.with(|u| u.busy));
-    let not_ready = computed(move || ui.with(|u| !u.ready));
-    let show_retry = computed(move || ui.with(|u| u.state_color != 0));
-    let problem_busy = computed(move || ui.with(|u| u.problem_busy));
-
-    let ctx_caption = ctx.clone();
-    let ctx_listen = ctx.clone();
-    let ctx_test_lbl = ctx.clone();
-    let ctx_test_press = ctx.clone();
-    let ctx_retry = ctx.clone();
-
-    let listen_button = dynamic(move || {
-        let is_listening = listening.get();
-        let ctx_lbl = ctx_listen.clone();
-        let ctx_a11y = ctx_listen.clone();
-        let ctx_press = ctx_listen.clone();
-        untracked(move || {
-            let key = if is_listening {
-                "listening.stop"
-            } else {
-                "listening.start"
-            };
-            Button::primary()
-                .test_id("listen")
-                .icon(if is_listening {
-                    IconName::Square
-                } else {
-                    IconName::Play
-                })
-                .icon_scale(0.875)
-                .label(move || SharedString::from(ctx_lbl.tr(key)))
-                .optional_accessibility_label(move || Some(SharedString::from(ctx_a11y.tr(key))))
-                .disabled(busy)
-                .on_press(move || ctx_press.dispatch(UiCommand::App(Action::Listen, String::new())))
-        })
-    });
-
-    let ctx_test_a11y = ctx_test_lbl.clone();
-    let test_button = Button::secondary()
+    let label = ctx.clone();
+    let press = ctx.clone();
+    let title = computed(move || SharedString::from(label.tr("receiver.test")));
+    Button::secondary()
         .test_id("test-receiver")
-        .label(move || SharedString::from(ctx_test_lbl.tr("receiver.test")))
-        .optional_accessibility_label(move || {
-            Some(SharedString::from(ctx_test_a11y.tr("receiver.test")))
-        })
-        .disabled(not_ready)
-        .on_press(move || ctx_test_press.dispatch(UiCommand::App(Action::Test, String::new())));
-
-    let locale = computed(move || ui.with(|u| u.locale.clone()));
-    let retry_button = when(show_retry, move || {
-        let ctx_r = ctx_retry.clone();
-        dynamic(move || {
-            let _loc = locale.get();
-            let ctx_press = ctx_r.clone();
-            let label = untracked(|| ctx_press.tr("common.retry"));
-            untracked(move || {
-                Button::ghost()
-                    .test_id("retry-receiver")
-                    .icon(IconName::RotateCw)
-                    .tooltip(label.clone())
-                    .accessibility_label(label)
-                    .disabled(problem_busy)
-                    .on_press(move || {
-                        ctx_press.dispatch(UiCommand::App(Action::Retry, String::new()))
-                    })
-                    .into_element()
-            })
-        })
-    });
-
-    let controls_row = view()
-        .flex_row()
-        .items_center()
-        .flex_wrap()
-        .flex_shrink(0.0)
-        .gap(rems(0.75))
-        .pt(rems(0.25))
-        .child(listen_button)
-        .child(test_button)
-        .child(retry_button);
-
-    StatusCard::new(device_name, tone, stage)
-        .caption(move || SharedString::from(ctx_caption.tr("receiver.current")))
-        .ripples(ctx.ripples)
-        .extra(controls_row)
-        .test_id("receiver-status")
-        .into_element()
+        .label(title)
+        .optional_accessibility_label(move || Some(title.get()))
+        .disabled(move || ui.with(|u| !u.ready))
+        .on_press(move || press.dispatch(UiCommand::App(Action::Test, String::new())))
 }

@@ -1,9 +1,14 @@
-use crate::{presenter::controller::Shell, runtime::passthrough::Notice};
+use crate::{
+    presenter::{controller::Shell, presentation::input},
+    runtime::passthrough::{Notice, Status},
+};
+use taprelay_core::function::Shortcut;
 
 #[derive(Default)]
 pub struct Overlay {
     native: Option<crate::platform::desktop::Overlay>,
     notice: Option<Notice>,
+    pub(super) exit_shortcut: Option<Shortcut>,
     appearance: Option<(String, [u8; 3], [u8; 3])>,
 }
 
@@ -44,6 +49,18 @@ impl Overlay {
         self.notice = None;
     }
 
+    fn text_parts(&self, notice: &Notice, locale: &str) -> (String, String, String) {
+        let (prefix, device, mut suffix) = notice.text_parts(locale);
+        if notice.status == Status::Controlling
+            && let Some(shortcut) = &self.exit_shortcut
+        {
+            let keys = input::shortcut_labels(locale, shortcut).join("+");
+            suffix.push_str("  ·  ");
+            suffix.push_str(&rust_i18n::t!("overlay.exit", locale = locale, keys = keys));
+        }
+        (prefix, device, suffix)
+    }
+
     fn apply_native(
         &mut self,
         notice: Option<Notice>,
@@ -77,7 +94,7 @@ impl Overlay {
         let Some(current_notice) = &self.notice else {
             return;
         };
-        let (prefix, device, suffix) = current_notice.text_parts(locale);
+        let (prefix, device, suffix) = self.text_parts(current_notice, locale);
         let duration = changed.then_some(current_notice.duration());
         match shell {
             Some(Shell::Proxy(proxy)) => {
@@ -134,6 +151,39 @@ impl Overlay {
         {
             tracing::warn!(%error, "Passthrough overlay animation failed");
             self.native = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use taprelay_core::input::MouseButton;
+
+    #[test]
+    fn only_active_control_shows_the_configured_exit_shortcut() {
+        let mut notice = Notice {
+            status: Status::Controlling,
+            device: "Tablet".into(),
+        };
+        let mut overlay = Overlay::default();
+        assert_eq!(overlay.text_parts(&notice, "en"), notice.text_parts("en"));
+        overlay.exit_shortcut = Some(Shortcut::mouse(Default::default(), MouseButton::Side2));
+        assert!(
+            overlay
+                .text_parts(&notice, "en")
+                .2
+                .contains("Side button 2 to exit")
+        );
+        assert!(
+            overlay
+                .text_parts(&notice, "zh-CN")
+                .2
+                .contains("侧键 2 退出透传")
+        );
+        for status in [Status::Stopped, Status::Disconnected] {
+            notice.status = status;
+            assert_eq!(overlay.text_parts(&notice, "en"), notice.text_parts("en"));
         }
     }
 }

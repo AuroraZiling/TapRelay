@@ -16,6 +16,68 @@ use nsh_core::{
 use super::support::{FocusObserver, open};
 
 #[test]
+fn overview_opens_the_missing_setup_step_and_returns_from_custom_shortcuts() {
+    let mut session = open();
+    session.settle();
+    session.app.press("id:choose-device").unwrap();
+    session.app.wait_for("id:receiver-settings").unwrap();
+    session.app.press("id:0-0").unwrap();
+    session.app.press("id:manage-bindings").unwrap();
+    session.settle();
+    session.app.press("id:custom-mappings").unwrap();
+    session.app.wait_for("id:mapping-create").unwrap();
+    session.app.press("id:mappings-back").unwrap();
+    session
+        .app
+        .wait_for("id:binding-enabled-media.play-pause")
+        .unwrap();
+}
+
+#[test]
+fn overview_exposes_the_action_scope_and_actual_passthrough_exit_shortcut() {
+    use taprelay_core::function::{FunctionId, Shortcut};
+    let mut config = super::scopes::scope_config();
+    config.options.language = crate::config::Language::from_name("en").unwrap();
+    config.wizard.dismissed = true;
+    for (id, key) in [
+        (FunctionId::MediaPlayPause, 0x77),
+        (FunctionId::AppTogglePassthrough, 0x78),
+    ] {
+        let f = config.functions.get_mut(&id).unwrap();
+        f.enabled = true;
+        f.shortcuts = vec![Shortcut::keyboard(Default::default(), key)];
+    }
+    config
+        .foreground_app_rules
+        .assignments
+        .insert(FunctionId::MediaPlayPause, ["work".into()].into());
+    let mut session = super::support::open_with_config(900., 500., config, None);
+    session.settle();
+    let keys = session
+        .app
+        .screen()
+        .match_texts("id:overview-shortcuts")
+        .unwrap()
+        .join(" ");
+    for expected in ["F8", "Play", "Work"] {
+        assert!(keys.contains(expected), "{keys}");
+    }
+    session.handle.with(|ctx| ctx.set_auto_pump(false));
+    session.handle.update(false, |_, ui| ui.passthrough = true);
+    session.app.run_for(Duration::ZERO).unwrap();
+    let exit = session
+        .app
+        .screen()
+        .match_texts("id:exit-passthrough")
+        .unwrap()
+        .join(" ");
+    assert!(exit.contains("F9") && !exit.contains("F8"), "{exit}");
+    session.handle.update(false, |_, ui| ui.passthrough = false);
+    session.app.run_for(Duration::ZERO).unwrap();
+    assert!(!session.app.screen().matches("id:exit-passthrough").unwrap());
+}
+
+#[test]
 fn receiver_retry_respects_disabled_state_and_accepts_pointer_and_keyboard() {
     let mut session = open();
     session.settle();
@@ -30,6 +92,8 @@ fn receiver_retry_respects_disabled_state_and_accepts_pointer_and_keyboard() {
         let started = Instant::now() - Duration::from_secs(3);
         session.handle.update(false, move |controller, ui| {
             controller.started = started;
+            ui.device_selected = true;
+            ui.ready = false;
             ui.state_color = 2;
             ui.problem_busy = busy;
         });
@@ -128,6 +192,8 @@ fn overview_scrolls_to_last_shortcut_and_opens_binding_settings() {
         ui.input_permissions_ready = true;
         ui.bindings = (0..60)
             .map(|index| BindingRow {
+                id: format!("custom-{index}"),
+                keys: vec!["Ctrl".into(), "Shift".into(), format!("Shortcut {index}")],
                 text: format!("Ctrl + Shift + Shortcut {index}"),
                 function_name: format!("Action {index}"),
                 enabled: true,

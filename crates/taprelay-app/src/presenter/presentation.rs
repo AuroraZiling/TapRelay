@@ -65,7 +65,11 @@ pub struct ForegroundAppScopeOption {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BindingRow {
+    pub id: String,
     pub text: String,
+    pub scope: String,
+    pub hold: String,
+    pub output: Vec<String>,
     pub keys: Vec<String>,
     pub enabled: bool,
     pub function_name: String,
@@ -189,6 +193,7 @@ pub struct Presentation {
     pub capture_keys: Vec<String>,
     pub checks: Vec<CheckRow>,
     pub listening: bool,
+    pub passthrough: bool,
     pub ready: bool,
     pub receiver_next_allowed: bool,
     pub discovery_status: String,

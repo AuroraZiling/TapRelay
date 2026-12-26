@@ -538,6 +538,7 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
             heading_row = heading_row.child(view().flex_1());
 
             match current.page {
+                0 => heading_row = heading_row.child(pages::overview::render_controls(&ctx)),
                 1 => {
                     if current.mapping_editor {
                         let ctx_back = ctx.clone();

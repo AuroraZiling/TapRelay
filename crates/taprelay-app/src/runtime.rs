@@ -581,14 +581,41 @@ impl Runtime {
             self.input.take();
         }
 
+        let direct_hook = self
+            .input
+            .as_ref()
+            .is_some_and(|input| input.captures_keyboard_directly());
         if self.recording() && !foreground {
             self.finish_recording();
         }
         if self.capture_waiting() && !input_held {
-            self.discard_events();
-            self.capture_state = InputState::default();
-            self.capture.as_mut().unwrap().phase = CapturePhase::Recording;
-            self.epoch = Instant::now();
+            let mut cancelled = false;
+            while let Ok(input) = self.events.try_recv() {
+                match input {
+                    RoutedInput::Control(result) => self.apply_router_outputs(result),
+                    RoutedInput::Edge { event, .. } => {
+                        if event.captured >= self.epoch
+                            && event.code == InputCode::Key(0x1b)
+                            && event.down
+                        {
+                            cancelled = true;
+                        }
+                    }
+                }
+            }
+            let window_keys = std::mem::take(&mut self.window_keys);
+            if !direct_hook {
+                cancelled |= window_keys.iter().any(|event| {
+                    event.captured >= self.epoch && event.code == InputCode::Key(0x1b) && event.down
+                });
+            }
+            if cancelled {
+                self.finish_recording();
+            } else {
+                self.capture_state = InputState::default();
+                self.capture.as_mut().unwrap().phase = CapturePhase::Recording;
+                self.epoch = Instant::now();
+            }
         }
 
         let mut pending = Vec::new();
@@ -599,10 +626,6 @@ impl Runtime {
             pending.push(input);
         }
         let window_keys = std::mem::take(&mut self.window_keys);
-        let direct_hook = self
-            .input
-            .as_ref()
-            .is_some_and(|input| input.captures_keyboard_directly());
         if self.recording() && !direct_hook {
             pending.extend(window_keys.into_iter().map(|event| RoutedInput::Edge {
                 event,

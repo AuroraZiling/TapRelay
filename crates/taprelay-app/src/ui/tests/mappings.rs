@@ -4,14 +4,14 @@ use crate::{
     config::{Config, Language},
     runtime::CapturePhase,
 };
-use nsh_core::{Bounds, Command, NodeId, Points};
+use nsh_core::{Bounds, Command, NodeId, Points, Size, prelude::px};
 use taprelay_core::{
     function::{FunctionId, Shortcut},
     input::{InputCode, InputEvent, MouseButton},
     mapping::{CustomMapping, MappingOutput},
 };
 
-use super::support::{FocusObserver, TestSession, open, open_with_config};
+use super::support::{FocusObserver, TestSession, open, open_sized, open_with_config};
 use crate::ui::context::UiCommand;
 
 fn node_id_by_test_id(session: &TestSession, test_id: &str) -> Option<NodeId> {
@@ -616,6 +616,107 @@ fn records_input_selects_a_filtered_output_and_saves_through_controls() {
             usage: 0x42,
             modifiers: 0,
         }
+    );
+}
+
+#[test]
+fn mapping_input_and_output_cancel_rects_follow_scroll_while_left_click_output_still_records() {
+    let mut session = open_sized(900.0, 500.0);
+    session.app.press("id:0-1").unwrap();
+    session.settle();
+    session.app.press("id:custom-mappings").unwrap();
+    session.app.press("id:mapping-create").unwrap();
+    session
+        .app
+        .set_viewport(Size::new(px(900.0), px(355.0)))
+        .unwrap();
+    session
+        .app
+        .type_text("id:mapping-name", "Scroll test")
+        .unwrap();
+
+    // Seed an existing input and output so cancellation proves the draft stays intact.
+    session.app.press("id:mapping-add-input").unwrap();
+    session.wait_until(|controller, _| controller.recording());
+    session.app.press_key("f8").unwrap();
+    session.wait_until(|controller, _| !controller.recording());
+
+    session.app.press("id:mapping-record-output").unwrap();
+    session.wait_until(|controller, _| controller.recording());
+    session.app.press_key("f8").unwrap();
+    session.wait_until(|controller, _| !controller.recording());
+    let saved_inputs = session
+        .handle
+        .read(|c, _| c.mapping_draft.as_ref().unwrap().mapping.shortcuts.clone());
+    let saved_output = session.handle.read(|_, ui| ui.mapping.selected_output);
+
+    let cancel_after_scroll = |session: &mut TestSession, start: &str, cancel: &str, delta: f32| {
+        session.app.press(start).unwrap();
+        session.wait_until(|c, _| c.recording() && c.runtime.capture_cancel_rect().is_some());
+        let old = session.hook_center(cancel);
+        let before = session
+            .handle
+            .read(|c, _| c.runtime.capture_cancel_rect())
+            .unwrap();
+        assert!(before.contains(old.0, old.1));
+        session.app.scroll("id:mapping-editor", px(delta)).unwrap();
+        let current = session.hook_center(cancel);
+        let after = session
+            .handle
+            .read(|c, _| c.runtime.capture_cancel_rect())
+            .unwrap();
+        assert!(current.1 < old.1);
+        assert!(after.contains(current.0, current.1));
+        assert!(!after.contains(old.0, old.1));
+
+        session.click_at_hook_point(current);
+        assert!(!session.handle.read(|c, _| c.recording()));
+        assert_eq!(
+            session.handle.read(|c, _| c.runtime.capture_cancel_rect()),
+            None
+        );
+        assert_eq!(
+            session
+                .handle
+                .read(|c, _| c.mapping_draft.as_ref().unwrap().mapping.shortcuts.clone()),
+            saved_inputs
+        );
+        assert_eq!(
+            session.handle.read(|_, ui| ui.mapping.selected_output),
+            saved_output
+        );
+        old
+    };
+
+    session.app.scroll("id:mapping-editor", px(65.0)).unwrap();
+    cancel_after_scroll(
+        &mut session,
+        "id:mapping-add-input",
+        "id:mapping-cancel-capture",
+        35.0,
+    );
+    session.app.scroll("id:mapping-editor", px(-55.0)).unwrap();
+    let output_old_point = cancel_after_scroll(
+        &mut session,
+        "id:mapping-record-output",
+        "id:mapping-cancel-output",
+        40.0,
+    );
+
+    session.app.press("id:mapping-record-output").unwrap();
+    session.wait_until(|c, _| {
+        c.runtime
+            .capture()
+            .is_some_and(|cap| cap.phase == CapturePhase::Recording)
+            && c.runtime.capture_cancel_rect().is_some()
+    });
+    session.click_at_hook_point(output_old_point);
+    assert!(!session.handle.read(|c, _| c.recording()));
+    assert_eq!(
+        session
+            .handle
+            .read(|_, ui| ui.mapping.selected_output.value),
+        "mouse/0"
     );
 }
 

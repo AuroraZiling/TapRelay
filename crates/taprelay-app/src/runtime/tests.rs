@@ -1466,6 +1466,87 @@ fn escape_cancels_capture_even_during_waiting_for_release_and_discards_trailing_
 }
 
 #[test]
+fn escape_and_cancel_hotzone_during_waiting_for_release_cancel_even_when_released_before_next_tick()
+{
+    let id = FunctionId::MediaPlayPause;
+
+    // 1. Keyboard Esc down+up queued during WaitingForRelease, next tick sees input_held=false.
+    for native in [true, false] {
+        let mut runtime = capture_runtime();
+        let original = runtime.functions.clone();
+        begin_capture(&mut runtime, id, 0);
+        runtime.tick_with_capture_context(true, true);
+        assert_eq!(
+            runtime.capture().unwrap().phase,
+            CapturePhase::WaitingForRelease
+        );
+        queue_capture_keys(&mut runtime, &[(0x1b, true), (0x1b, false)], native);
+        runtime.tick_with_capture_context(true, false);
+        assert!(
+            runtime.capture().is_none(),
+            "Esc during WaitingForRelease (native={native}) must cancel instead of entering Recording"
+        );
+        assert_eq!(runtime.functions, original);
+    }
+
+    // 2. Cancel hotzone click during WaitingForRelease, released before next tick (input_held=false).
+    {
+        let mut runtime = capture_runtime();
+        let draft = capture_mapping_draft();
+        runtime
+            .apply_binding_command(BindingCommand::BeginCustomCapture {
+                output: true,
+                slot: 2,
+                draft,
+            })
+            .unwrap();
+        runtime.tick_with_capture_context(true, true);
+        assert_eq!(
+            runtime.capture().unwrap().phase,
+            CapturePhase::WaitingForRelease
+        );
+        let rect = CaptureCancelRect {
+            left: 100,
+            top: 200,
+            right: 220,
+            bottom: 240,
+        };
+        runtime.set_capture_cancel_rect(Some(rect));
+        let now = Instant::now();
+        runtime.observe_pointer_edge(MouseButton::Left, true, 160, 220, now);
+        runtime.observe_pointer_edge(MouseButton::Left, false, 160, 220, now);
+        runtime.tick_with_capture_context(true, false);
+        assert!(runtime.capture().is_none());
+        assert!(runtime.custom_capture_result.is_none());
+        assert_eq!(runtime.capture_cancel_rect(), None);
+    }
+
+    // 3. Stale Esc from before session epoch and held non-Esc keys are still discarded.
+    {
+        let mut runtime = capture_runtime();
+        let stale_time = Instant::now() - std::time::Duration::from_secs(1);
+        begin_capture(&mut runtime, id, 0);
+        runtime.tick_with_capture_context(true, true);
+        let _ = runtime.sender.try_send(RoutedInput::Edge {
+            event: InputEvent {
+                code: InputCode::Key(0x1b),
+                down: true,
+                captured: stale_time,
+            },
+            result: RouteResult::default(),
+        });
+        queue_capture_keys(&mut runtime, &[(0x79, true), (0x79, false)], true);
+        runtime.tick_with_capture_context(true, false);
+        assert_eq!(
+            runtime.capture().unwrap().phase,
+            CapturePhase::Recording,
+            "stale pre-session Esc and held non-Esc keys must not cancel recording"
+        );
+        assert!(runtime.capture().unwrap().preview.is_empty());
+    }
+}
+
+#[test]
 fn direct_hook_capture_ignores_duplicate_window_keys_and_records_tab_and_enter() {
     struct DirectHookInput;
     impl InputSource for DirectHookInput {

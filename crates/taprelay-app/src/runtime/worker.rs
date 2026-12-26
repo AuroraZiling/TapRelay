@@ -490,6 +490,22 @@ impl RuntimeHandle {
             .unwrap_or_else(|e| e.into_inner())
             .map(CaptureCancelRect::from_tuple)
     }
+    #[cfg(test)]
+    pub(crate) fn headless_left_click(&mut self, x: i32, y: i32) -> Result<()> {
+        self.update(move |runtime| {
+            for down in [true, false] {
+                runtime.observe_pointer_edge(
+                    taprelay_core::input::MouseButton::Left,
+                    down,
+                    x,
+                    y,
+                    Instant::now(),
+                );
+            }
+            runtime.headless_tick();
+            Ok(())
+        })
+    }
     pub fn window_key(&mut self, event: InputEvent) {
         if !self.closing && !self.stopped {
             self.window_keys.push(event);

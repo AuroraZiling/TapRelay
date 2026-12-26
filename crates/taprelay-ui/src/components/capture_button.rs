@@ -360,12 +360,9 @@ impl IntoElement for CaptureButton {
             let clear_tid = clear_tid.clone();
             let cancel_tid = cancel_tid.clone();
 
-            if let Some(cleanup_cb) = on_cancel_layout.clone() {
-                cleanup(move || cleanup_cb(None));
-            }
-
             dynamic(move || {
                 let is_cancel = action_mode.get().unwrap_or(false);
+                let active_ref = if is_cancel { cancel_ref } else { element_ref() };
                 let btn_key = if is_cancel {
                     "capture-cancel"
                 } else {
@@ -374,7 +371,7 @@ impl IntoElement for CaptureButton {
                 let label_memo = if is_cancel { cancel_a11y } else { clear_a11y };
                 let mut x_btn = button()
                     .key(btn_key)
-                    .element_ref(&cancel_ref)
+                    .element_ref(&active_ref)
                     .accessibility_label(move || label_memo.map(|l| l.get()))
                     .size(rems(1.25))
                     .flex_shrink_0()
@@ -418,7 +415,18 @@ impl IntoElement for CaptureButton {
                     x_btn = x_btn.on_press(move || cb());
                 }
 
-                let mut holder = view()
+                if let Some(layout_cb) = on_cancel_layout.clone() {
+                    let cleanup_cb = layout_cb.clone();
+                    cleanup(move || cleanup_cb(None));
+                    nsh_core::element::watch_measure(
+                        move || active_ref.node(),
+                        move |measurement: &Measurement, _: Size<Points>| {
+                            layout_cb(Some(Bounds::new(measurement.page, measurement.frame.size)));
+                        },
+                    );
+                }
+
+                view()
                     .key(btn_key)
                     .absolute()
                     .right(rems(0.25))
@@ -426,20 +434,7 @@ impl IntoElement for CaptureButton {
                     .bottom_0()
                     .flex_row()
                     .items_center()
-                    .child(x_btn);
-                if let Some(layout_cb) = on_cancel_layout.clone() {
-                    holder = holder.on_layout(move |_: &Bounds<Points>| {
-                        let cb = layout_cb.clone();
-                        spawn(async move {
-                            let root_bounds = cancel_ref
-                                .measure()
-                                .await
-                                .map(|m| Bounds::new(m.page, m.frame.size));
-                            cb(root_bounds);
-                        });
-                    });
-                }
-                holder
+                    .child(x_btn)
             })
         });
 

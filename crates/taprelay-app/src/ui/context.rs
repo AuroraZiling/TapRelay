@@ -299,10 +299,20 @@ impl UiContext {
             state.window_content_origin = content_origin;
             state.window_scale_factor = scale;
             state.window_visible = visible;
-            if let Some((x, y, w, h)) = state.cancel_rect_in_window {
-                let rect =
-                    CaptureCancelRect::for_window_client_points(content_origin, x, y, w, h, scale);
-                state.controller.set_capture_cancel_rect(Some(rect));
+            if state.controller.recording() {
+                if let Some((x, y, w, h)) = state.cancel_rect_in_window {
+                    let rect = CaptureCancelRect::for_window_client_points(
+                        content_origin,
+                        x,
+                        y,
+                        w,
+                        h,
+                        scale,
+                    );
+                    state.controller.set_capture_cancel_rect(Some(rect));
+                }
+            } else {
+                state.cancel_rect_in_window = None;
             }
         }
         if let Some(geometry) = next_geometry {
@@ -675,6 +685,11 @@ impl UiContext {
 
     pub fn set_cancel_button_layout(&self, rect_in_window: Option<(f32, f32, f32, f32)>) {
         let mut state = self.inner.borrow_mut();
+        if !state.controller.recording() {
+            state.cancel_rect_in_window = None;
+            state.controller.set_capture_cancel_rect(None);
+            return;
+        }
         state.cancel_rect_in_window = rect_in_window;
         let rect = rect_in_window.map(|(x, y, w, h)| {
             CaptureCancelRect::for_window_client_points(
@@ -895,9 +910,14 @@ impl UiContext {
             (pulses, false)
         };
 
+        let recording = state.controller.recording();
+        if !recording {
+            state.cancel_rect_in_window = None;
+        }
+
         SyncPlan {
             ui,
-            recording: state.controller.recording(),
+            recording,
             saving_scopes,
             scope_assignments,
             mica_active: state.controller.mica_active(),

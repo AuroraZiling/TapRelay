@@ -1,17 +1,8 @@
-use std::time::Instant;
+use crate::{config::Config, presenter::action::Action, runtime::commands::BindingCommand};
+use nsh_core::prelude::px;
+use taprelay_core::function::{FunctionId, Shortcut};
 
-use crate::{
-    config::Config,
-    presenter::action::Action,
-    runtime::{CaptureCancelRect, commands::BindingCommand},
-};
-use nsh_core::Points;
-use taprelay_core::{
-    function::{FunctionId, Shortcut},
-    input::{InputCode, InputEvent},
-};
-
-use super::support::{attach_focus_tracker, focused_node, open};
+use super::support::{attach_focus_tracker, focused_node, open, open_sized};
 use crate::ui::context::UiCommand;
 
 #[test]
@@ -286,45 +277,9 @@ fn cancel_button_layout_updates_capture_cancel_rect_and_preempts_left_mouse_capt
         controller.recording() && controller.runtime.capture_cancel_rect().is_some()
     });
 
-    let layout = session
-        .app
-        .screen()
-        .layout("id:capture-cancel-media.play-pause")
-        .unwrap()
-        .expect("cancel button must be laid out while recording");
-    let cancel_rect: CaptureCancelRect = session
-        .handle
-        .read(|controller, _| controller.runtime.capture_cancel_rect())
-        .expect("capture_cancel_rect must be published from cancel button layout");
-    assert!(cancel_rect.left < cancel_rect.right);
-    assert!(cancel_rect.top < cancel_rect.bottom);
-
-    let center_x = (cancel_rect.left + cancel_rect.right) / 2;
-    let center_y = (cancel_rect.top + cancel_rect.bottom) / 2;
-    assert!(cancel_rect.contains(center_x, center_y));
-    assert!(!cancel_rect.contains(cancel_rect.left - 12, center_y));
-    assert!(layout.bounds.size.width > Points::ZERO);
-    assert!(layout.bounds.size.height > Points::ZERO);
-
-    // Mirror the low-level mouse hook's D7-B cancel-rect preemption: left mouse-down inside
-    // `CaptureCancelRect` is translated into an Escape edge before `MouseButton::Left` can record.
-    session.handle.update(false, move |controller, _| {
-        assert!(
-            controller
-                .runtime
-                .capture_cancel_rect()
-                .is_some_and(|rect| rect.contains(center_x, center_y))
-        );
-        for down in [true, false] {
-            controller.runtime.window_key(InputEvent {
-                code: InputCode::Key(0x1b),
-                down,
-                captured: Instant::now(),
-            });
-        }
-    });
-    session.wait_until(|controller, _| !controller.recording());
-    session.settle();
+    let center = session.hook_center("id:capture-cancel-media.play-pause");
+    session.click_at_hook_point(center);
+    assert!(!session.handle.read(|c, _| c.recording()));
 
     assert_eq!(
         session
@@ -336,6 +291,57 @@ fn cancel_button_layout_updates_capture_cancel_rect_and_preempts_left_mouse_capt
         session
             .handle
             .read(|controller, _| controller.runtime.config.functions.clone()),
+        before
+    );
+}
+
+#[test]
+fn cancel_rect_tracks_ancestor_scroll_for_function_shortcuts() {
+    let mut session = open_sized(900.0, 500.0);
+    session.app.press("id:0-1").unwrap();
+    session.settle();
+
+    let before = session
+        .handle
+        .read(|controller, _| controller.runtime.config.functions.clone());
+
+    session
+        .app
+        .press("id:binding-add-media.play-pause")
+        .unwrap();
+    session.wait_until(|controller, _| {
+        controller.recording() && controller.runtime.capture_cancel_rect().is_some()
+    });
+
+    let cancel = "id:capture-cancel-media.play-pause";
+    let old_point = session.hook_center(cancel);
+    let mut previous = old_point;
+    for delta in [10.0, 30.0] {
+        session.app.scroll("id:bindings", px(delta)).unwrap();
+        let current = session.hook_center(cancel);
+        assert!(current.1 < previous.1);
+        let rect = session
+            .handle
+            .read(|c, _| c.runtime.capture_cancel_rect())
+            .unwrap();
+        assert!(rect.contains(current.0, current.1));
+        previous = current;
+    }
+    let rect = session
+        .handle
+        .read(|c, _| c.runtime.capture_cancel_rect())
+        .unwrap();
+    assert!(!rect.contains(old_point.0, old_point.1));
+    session.click_at_hook_point(previous);
+    assert!(!session.handle.read(|c, _| c.recording()));
+    assert_eq!(
+        session.handle.read(|c, _| c.runtime.capture_cancel_rect()),
+        None
+    );
+    assert_eq!(
+        session
+            .handle
+            .read(|c, _| c.runtime.config.functions.clone()),
         before
     );
 }

@@ -1,3 +1,5 @@
+use std::{cell::Cell, rc::Rc};
+
 use crate::presenter::presentation::ForegroundAppScopeOption;
 use taprelay_ui::{
     ActionAlert, Button, CaptureButton, Card, IconName, PageScroll, RADIUS_LG_PT, RADIUS_MD_PT,
@@ -8,7 +10,10 @@ use taprelay_ui::{
     typography::{BODY_SMALL, CONTROL, CONTROL_SMALL, DESCRIPTION},
 };
 
-use crate::ui::context::{UiCommand, UiContext};
+use crate::ui::{
+    context::{UiCommand, UiContext},
+    pages::bindings::clip_bounds_to_viewport,
+};
 
 pub fn render_mapping_editor(ctx: &UiContext) -> AnyElement {
     let ui = ctx.ui;
@@ -17,8 +22,20 @@ pub fn render_mapping_editor(ctx: &UiContext) -> AnyElement {
     let busy =
         computed(move || ui.with(|p| p.mapping.busy || p.mapping.saving) || recording_any.get());
 
-    let left_column = render_left_column(ctx, busy);
-    let right_column = render_right_column(ctx, busy);
+    let scroll_ref = element_ref();
+    let scroll_viewport: Rc<Cell<Option<Bounds<Points>>>> = Rc::new(Cell::new(None));
+    {
+        let viewport = scroll_viewport.clone();
+        nsh_core::element::watch_measure(
+            move || scroll_ref.node(),
+            move |m: &Measurement, _: Size<Points>| {
+                viewport.set(Some(Bounds::new(m.page, m.frame.size)));
+            },
+        );
+    }
+
+    let left_column = render_left_column(ctx, busy, scroll_viewport.clone());
+    let right_column = render_right_column(ctx, busy, scroll_viewport);
 
     let columns = view()
         .w_full()
@@ -105,6 +122,7 @@ pub fn render_mapping_editor(ctx: &UiContext) -> AnyElement {
             PageScroll::new()
                 .padding(rems(0.125))
                 .gap(rems(1.0))
+                .element_ref(&scroll_ref)
                 .test_id("mapping-editor")
                 .child(columns),
         )
@@ -112,7 +130,11 @@ pub fn render_mapping_editor(ctx: &UiContext) -> AnyElement {
         .into_element()
 }
 
-fn render_left_column(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
+fn render_left_column(
+    ctx: &UiContext,
+    busy: Memo<bool>,
+    scroll_viewport: Rc<Cell<Option<Bounds<Points>>>>,
+) -> AnyElement {
     let ui = ctx.ui;
 
     let name_ref = element_ref();
@@ -187,7 +209,7 @@ fn render_left_column(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
         .child(field_title(move || {
             SharedString::from(ctx_input_title.tr("mappings.input"))
         }))
-        .child(render_input_shortcuts(ctx, busy))
+        .child(render_input_shortcuts(ctx, busy, scroll_viewport))
         .child(when(has_input_error, move || {
             ActionAlert::error(move || SharedString::from(input_error.get()))
                 .test_id("mapping-input-error")
@@ -302,7 +324,11 @@ fn render_scope_dropdown(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
         .into_element()
 }
 
-fn render_input_shortcuts(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
+fn render_input_shortcuts(
+    ctx: &UiContext,
+    busy: Memo<bool>,
+    scroll_viewport: Rc<Cell<Option<Bounds<Points>>>>,
+) -> AnyElement {
     let ui = ctx.ui;
     let inputs = computed(move || ui.with(|p| p.mapping.inputs.clone()));
     let inputs_len = computed(move || inputs.with(Vec::len));
@@ -314,16 +340,35 @@ fn render_input_shortcuts(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
     let show_add = computed(move || inputs_len.get() < 2);
 
     let ctx_s0 = ctx.clone();
+    let viewport_s0 = scroll_viewport.clone();
     let slot_0 = when(has_slot_0, move || {
-        render_mapping_input_chip(&ctx_s0, 0, inputs, busy, capture_slot, capture_text)
+        render_mapping_input_chip(
+            &ctx_s0,
+            0,
+            inputs,
+            busy,
+            capture_slot,
+            capture_text,
+            viewport_s0.clone(),
+        )
     });
 
     let ctx_s1 = ctx.clone();
+    let viewport_s1 = scroll_viewport.clone();
     let slot_1 = when(has_slot_1, move || {
-        render_mapping_input_chip(&ctx_s1, 1, inputs, busy, capture_slot, capture_text)
+        render_mapping_input_chip(
+            &ctx_s1,
+            1,
+            inputs,
+            busy,
+            capture_slot,
+            capture_text,
+            viewport_s1.clone(),
+        )
     });
 
     let ctx_add = ctx.clone();
+    let viewport_add = scroll_viewport.clone();
     let add_chip = when(show_add, move || {
         let is_recording = computed(move || capture_slot.get() == inputs_len.get() as i32);
         let ctx_lbl = ctx_add.clone();
@@ -354,6 +399,7 @@ fn render_input_shortcuts(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
         let ctx_kd = ctx_add.clone();
         let ctx_ku = ctx_add.clone();
         let ctx_layout = ctx_add.clone();
+        let viewport_add_cb = viewport_add.clone();
         let cancel_tip = SharedString::from(ctx_add.tr("capture.cancel_shortcut"));
 
         CaptureButton::new(display_label)
@@ -388,10 +434,11 @@ fn render_input_shortcuts(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
             })
             .on_cancel_layout(move |bounds| {
                 if is_recording.get_untracked() {
-                    ctx_layout
-                        .set_cancel_button_layout(bounds.map(|b| {
-                            (b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0)
-                        }));
+                    ctx_layout.set_cancel_button_layout(
+                        bounds.and_then(|b| clip_bounds_to_viewport(b, viewport_add_cb.get())),
+                    );
+                } else if bounds.is_none() && !ctx_layout.recording.get_untracked() {
+                    ctx_layout.set_cancel_button_layout(None);
                 }
             })
     });
@@ -414,6 +461,7 @@ fn render_mapping_input_chip(
     busy: Memo<bool>,
     capture_slot: Memo<i32>,
     capture_text: Memo<String>,
+    scroll_viewport: Rc<Cell<Option<Bounds<Points>>>>,
 ) -> AnyElement {
     let slot_i32 = slot_idx as i32;
     let is_recording = computed(move || capture_slot.get() == slot_i32);
@@ -497,14 +545,20 @@ fn render_mapping_input_chip(
         .on_cancel_layout(move |bounds| {
             if is_recording.get_untracked() {
                 ctx_layout.set_cancel_button_layout(
-                    bounds.map(|b| (b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0)),
+                    bounds.and_then(|b| clip_bounds_to_viewport(b, scroll_viewport.get())),
                 );
+            } else if bounds.is_none() && !ctx_layout.recording.get_untracked() {
+                ctx_layout.set_cancel_button_layout(None);
             }
         })
         .into_element()
 }
 
-fn render_right_column(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
+fn render_right_column(
+    ctx: &UiContext,
+    busy: Memo<bool>,
+    scroll_viewport: Rc<Cell<Option<Bounds<Points>>>>,
+) -> AnyElement {
     let ui = ctx.ui;
     let entry_mode = computed(move || ui.with(|p| p.mapping.entry_mode));
     let capture_slot = computed(move || ui.with(|p| p.mapping.capture_slot));
@@ -583,9 +637,10 @@ fn render_right_column(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
     let is_record_mode = computed(move || entry_mode.get() == 0);
     let ctx_rec = ctx.clone();
     let ctx_manual = ctx.clone();
+    let viewport_rec = scroll_viewport;
     let output_control = view().flex_1().min_w(rems(12.5)).max_w(rems(20.0)).child(
         when(is_record_mode, move || {
-            render_output_record_control(&ctx_rec, busy, capture_slot)
+            render_output_record_control(&ctx_rec, busy, capture_slot, viewport_rec.clone())
         })
         .otherwise(move || render_output_searchable_select(&ctx_manual, busy)),
     );
@@ -636,6 +691,7 @@ fn render_output_record_control(
     ctx: &UiContext,
     busy: Memo<bool>,
     capture_slot: Memo<i32>,
+    scroll_viewport: Rc<Cell<Option<Bounds<Points>>>>,
 ) -> AnyElement {
     let recording_output = computed(move || capture_slot.get() == 2);
     let capture_sink_ref = element_ref();
@@ -690,7 +746,7 @@ fn render_output_record_control(
             when(recording_output, move || {
                 let ctx_cleanup = ctx_cancel_branch.clone();
                 cleanup(move || {
-                    if !ctx_cleanup.recording.get_untracked() {
+                    if recording_output.get_untracked() || !ctx_cleanup.recording.get_untracked() {
                         ctx_cleanup.set_cancel_button_layout(None);
                     }
                 });
@@ -700,39 +756,32 @@ fn render_output_record_control(
                     computed(move || SharedString::from(ctx_lbl.tr("capture.cancel_shortcut")));
                 let ctx_press = ctx_cancel_branch.clone();
                 let ctx_layout = ctx_cancel_branch.clone();
+                let viewport_out = scroll_viewport.clone();
+                nsh_core::element::watch_measure(
+                    move || cancel_ref.node(),
+                    move |m: &Measurement, _: Size<Points>| {
+                        if recording_output.get_untracked() {
+                            ctx_layout.set_cancel_button_layout(clip_bounds_to_viewport(
+                                Bounds::new(m.page, m.frame.size),
+                                viewport_out.get(),
+                            ));
+                        }
+                    },
+                );
 
-                view()
-                    .w_full()
-                    .on_layout(move |_: &Bounds<Points>| {
-                        let ctx_l = ctx_layout.clone();
-                        spawn(async move {
-                            let measured = cancel_ref.measure().await.map(|m| {
-                                (
-                                    m.page.x.0,
-                                    m.page.y.0,
-                                    m.frame.size.width.0,
-                                    m.frame.size.height.0,
-                                )
-                            });
-                            if recording_output.get_untracked() {
-                                ctx_l.set_cancel_button_layout(measured);
-                            }
-                        });
-                    })
-                    .child(
-                        Button::secondary()
-                            .element_ref(&cancel_ref)
-                            .test_id("mapping-cancel-output")
-                            .full_width()
-                            .selected(true)
-                            .label(cancel_label)
-                            .optional_accessibility_label(move || Some(cancel_label.get()))
-                            .on_press(move || {
-                                ctx_press
-                                    .dispatch(UiCommand::Mapping("cancel-capture", String::new()));
-                            })
-                            .with_style(|b| b.focusable(false)),
-                    )
+                view().w_full().child(
+                    Button::secondary()
+                        .element_ref(&cancel_ref)
+                        .test_id("mapping-cancel-output")
+                        .full_width()
+                        .selected(true)
+                        .label(cancel_label)
+                        .optional_accessibility_label(move || Some(cancel_label.get()))
+                        .on_press(move || {
+                            ctx_press.dispatch(UiCommand::Mapping("cancel-capture", String::new()));
+                        })
+                        .with_style(|b| b.focusable(false)),
+                )
             })
             .otherwise(move || {
                 let ctx_lbl = ctx_record_branch.clone();

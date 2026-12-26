@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::{cell::Cell, collections::BTreeSet, rc::Rc};
 
 use crate::{
     presenter::presentation::{FunctionBindingRow, GestureAction, ShortcutItem},
@@ -13,6 +13,19 @@ use taprelay_ui::{
 use crate::ui::context::{UiCommand, UiContext};
 
 const WIDE_BREAKPOINT_PT: f32 = 1100.0;
+
+pub(crate) fn clip_bounds_to_viewport(
+    rect: Bounds<Points>,
+    viewport: Option<Bounds<Points>>,
+) -> Option<(f32, f32, f32, f32)> {
+    let clipped = match viewport {
+        Some(clip) => rect.intersect(&clip),
+        None => rect,
+    };
+    let width = clipped.size.width.0;
+    let height = clipped.size.height.0;
+    (width > 0.0 && height > 0.0).then_some((clipped.origin.x.0, clipped.origin.y.0, width, height))
+}
 
 pub fn render_bindings(ctx: &UiContext) -> AnyElement {
     let ui = ctx.ui;
@@ -63,12 +76,25 @@ pub fn render_bindings(ctx: &UiContext) -> AnyElement {
                 .flex_shrink_0(),
         );
 
+    let scroll_ref = element_ref();
+    let scroll_viewport: Rc<Cell<Option<Bounds<Points>>>> = Rc::new(Cell::new(None));
+    {
+        let viewport = scroll_viewport.clone();
+        nsh_core::element::watch_measure(
+            move || scroll_ref.node(),
+            move |m: &Measurement, _: Size<Points>| {
+                viewport.set(Some(Bounds::new(m.page, m.frame.size)));
+            },
+        );
+    }
+
     let rows_memo = computed(move || ui.with(|p| p.binding.rows.clone()));
     let ctx_rows = ctx.clone();
+    let viewport_rows = scroll_viewport.clone();
     let rows = view().w_full().gap(rems(0.5)).child(each(
         rows_memo,
         |row: &FunctionBindingRow| row.id.clone(),
-        move |row_sig, _index| render_binding_row(&ctx_rows, row_sig, wide),
+        move |row_sig, _index| render_binding_row(&ctx_rows, row_sig, wide, viewport_rows.clone()),
     ));
 
     view()
@@ -85,6 +111,7 @@ pub fn render_bindings(ctx: &UiContext) -> AnyElement {
                 .always_show_scrollbar(true)
                 .padding(px(0.0))
                 .gap(rems(0.5))
+                .element_ref(&scroll_ref)
                 .test_id("bindings")
                 .child(
                     view()
@@ -102,6 +129,7 @@ fn render_binding_row(
     ctx: &UiContext,
     row_sig: ReadSignal<FunctionBindingRow>,
     wide: Memo<bool>,
+    scroll_viewport: Rc<Cell<Option<Bounds<Points>>>>,
 ) -> AnyElement {
     let stable_id = row_sig.with_untracked(|r| r.id.clone());
     let Some(func_id) = FunctionId::from_stable_id(&stable_id) else {
@@ -143,6 +171,7 @@ fn render_binding_row(
 
     let ctx_s0 = ctx.clone();
     let id_s0 = stable_id.clone();
+    let viewport_s0 = scroll_viewport.clone();
     let slot_0_view = when(has_slot_0, move || {
         render_existing_shortcut_chip(
             &ctx_s0,
@@ -156,11 +185,13 @@ fn render_binding_row(
             capturing_row,
             capture_slot,
             capture_text,
+            viewport_s0.clone(),
         )
     });
 
     let ctx_s1 = ctx.clone();
     let id_s1 = stable_id.clone();
+    let viewport_s1 = scroll_viewport.clone();
     let slot_1_view = when(has_slot_1, move || {
         render_existing_shortcut_chip(
             &ctx_s1,
@@ -174,11 +205,13 @@ fn render_binding_row(
             capturing_row,
             capture_slot,
             capture_text,
+            viewport_s1.clone(),
         )
     });
 
     let ctx_add = ctx.clone();
     let id_add = stable_id.clone();
+    let viewport_add = scroll_viewport.clone();
     let add_view = when(show_add_btn, move || {
         render_add_shortcut_chip(
             &ctx_add,
@@ -190,6 +223,7 @@ fn render_binding_row(
             capturing_row,
             capture_slot,
             capture_text,
+            viewport_add.clone(),
         )
     });
 
@@ -339,6 +373,7 @@ fn render_existing_shortcut_chip(
     capturing_row: Memo<bool>,
     capture_slot: Memo<i32>,
     capture_text: Memo<String>,
+    scroll_viewport: Rc<Cell<Option<Bounds<Points>>>>,
 ) -> AnyElement {
     let slot_i32 = slot_idx as i32;
     let is_recording = computed(move || capturing_row.get() && capture_slot.get() == slot_i32);
@@ -432,8 +467,10 @@ fn render_existing_shortcut_chip(
             // overwrite the active recording slot's D7-B cancel rectangle.
             if is_recording.get_untracked() {
                 ctx_layout.set_cancel_button_layout(
-                    bounds.map(|b| (b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0)),
+                    bounds.and_then(|b| clip_bounds_to_viewport(b, scroll_viewport.get())),
                 );
+            } else if bounds.is_none() && !ctx_layout.recording.get_untracked() {
+                ctx_layout.set_cancel_button_layout(None);
             }
         })
         .into_element()
@@ -450,6 +487,7 @@ fn render_add_shortcut_chip(
     capturing_row: Memo<bool>,
     capture_slot: Memo<i32>,
     capture_text: Memo<String>,
+    scroll_viewport: Rc<Cell<Option<Bounds<Points>>>>,
 ) -> AnyElement {
     let is_recording =
         computed(move || capturing_row.get() && capture_slot.get() == shortcuts_len.get() as i32);
@@ -520,8 +558,10 @@ fn render_add_shortcut_chip(
         .on_cancel_layout(move |bounds| {
             if is_recording.get_untracked() {
                 ctx_layout.set_cancel_button_layout(
-                    bounds.map(|b| (b.origin.x.0, b.origin.y.0, b.size.width.0, b.size.height.0)),
+                    bounds.and_then(|b| clip_bounds_to_viewport(b, scroll_viewport.get())),
                 );
+            } else if bounds.is_none() && !ctx_layout.recording.get_untracked() {
+                ctx_layout.set_cancel_button_layout(None);
             }
         })
         .into_element()

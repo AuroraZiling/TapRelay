@@ -16,7 +16,7 @@ use crate::{
         controller::{Controller, Shell},
         presentation::Presentation,
     },
-    runtime::{Runtime, worker::RuntimeHandle},
+    runtime::{CaptureCancelRect, Runtime, worker::RuntimeHandle},
     ui::app::{HeadlessHandle, headless_app_with},
 };
 use nsh_core::{Command, LiveRegion, MountItem, NodeId, Points, prelude::*};
@@ -71,6 +71,28 @@ impl TestSession {
 
     pub(super) fn settle(&mut self) {
         self.wait_until(|controller, _| !controller.runtime.busy());
+    }
+
+    pub(super) fn hook_center(&mut self, selector: &str) -> (i32, i32) {
+        let bounds = self.app.screen().layout(selector).unwrap().unwrap().bounds;
+        let window = self.app.window_state("main").unwrap().unwrap();
+        let origin = window.content_bounds.origin;
+        let rect = CaptureCancelRect::for_window_client_points(
+            (origin.x.0, origin.y.0),
+            bounds.origin.x.0,
+            bounds.origin.y.0,
+            bounds.size.width.0,
+            bounds.size.height.0,
+            window.scale_factor,
+        );
+        ((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2)
+    }
+
+    pub(super) fn click_at_hook_point(&mut self, (x, y): (i32, i32)) {
+        self.handle.update(false, move |controller, _| {
+            controller.runtime.headless_left_click(x, y).unwrap();
+        });
+        self.settle();
     }
 
     pub(super) fn wait_until(

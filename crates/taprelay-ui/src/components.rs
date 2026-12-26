@@ -19,7 +19,7 @@ use nsh_core::prelude::{Memo, Point, Points, Reactive, ReadSignal, Signal};
 
 pub use self::{
     alert::{ActionAlert, AlertTone},
-    button::{Button, ButtonSize, ButtonVariant, reactive_tooltip, styled_tooltip},
+    button::{Button, ButtonSize, ButtonVariant, TooltipGroup, reactive_tooltip, styled_tooltip},
     capture_button::{CaptureButton, keycaps},
     card::Card,
     layout::{

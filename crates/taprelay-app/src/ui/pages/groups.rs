@@ -6,8 +6,8 @@ pub use dialog::group_delete_dialog_modal;
 use crate::presenter::presentation::ForegroundAppGroupRow;
 use nsh_core::prelude::*;
 use taprelay_ui::{
-    ActionAlert, Button, Card, IconName, PageScroll, adaptive_color, empty_state, icon,
-    reactive_tooltip,
+    ActionAlert, Button, Card, IconName, PageScroll, TooltipGroup, adaptive_color, empty_state,
+    icon, reactive_tooltip,
     typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_COMPACT, DESCRIPTION_SMALL},
 };
 
@@ -125,6 +125,7 @@ fn render_group_rows(ctx: &UiContext, groups_memo: Memo<Vec<ForegroundAppGroupRo
                 }
             });
 
+            let tips = TooltipGroup::row();
             let ctx_edit_a11y = ctx_row.clone();
             let ctx_edit_tip = ctx_row.clone();
             let ctx_edit_focus = ctx_row.clone();
@@ -142,13 +143,12 @@ fn render_group_rows(ctx: &UiContext, groups_memo: Memo<Vec<ForegroundAppGroupRo
                         ctx_edit_a11y.tr_object("a11y.edit", &name),
                     ))
                 })
+                .grouped_tooltip(tips, move || {
+                    let name = row.with(|r| r.name.clone());
+                    SharedString::from(ctx_edit_tip.tr_object("a11y.edit", &name))
+                })
                 .with_style(move |b| {
-                    let ctx_t = ctx_edit_tip.clone();
-                    b.tooltip(reactive_tooltip(move || {
-                        let name = row.with(|r| r.name.clone());
-                        SharedString::from(ctx_t.tr_object("a11y.edit", &name))
-                    }))
-                    .on_layout(move |_: &Bounds<Points>| {
+                    b.on_layout(move |_: &Bounds<Points>| {
                         if ctx_edit_focus.take_pending_focus(&edit_focus_id) {
                             edit_ref.focus();
                         }
@@ -173,12 +173,9 @@ fn render_group_rows(ctx: &UiContext, groups_memo: Memo<Vec<ForegroundAppGroupRo
                         ctx_del_a11y.tr_object("a11y.delete", &name),
                     ))
                 })
-                .with_style(move |b| {
-                    let ctx_t = ctx_del_tip.clone();
-                    b.tooltip(reactive_tooltip(move || {
-                        let name = row.with(|r| r.name.clone());
-                        SharedString::from(ctx_t.tr_object("a11y.delete", &name))
-                    }))
+                .grouped_tooltip(tips, move || {
+                    let name = row.with(|r| r.name.clone());
+                    SharedString::from(ctx_del_tip.tr_object("a11y.delete", &name))
                 })
                 .disabled(busy_memo)
                 .on_press(move || {

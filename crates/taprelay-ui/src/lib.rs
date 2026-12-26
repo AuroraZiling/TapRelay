@@ -16,7 +16,7 @@ pub use crate::{
         RIPPLE_START_DIAMETER_PT, RippleCanvas, RippleController, RippleRingSpec, ScopeOption,
         ScopePicker, SearchableOption, SearchableSelect, SegmentOption, SegmentedControl,
         ShimmerText, StatusCard, StatusIndicator, StatusTone, Tag, TagTone, ToastController,
-        ToastEntry, ToastHost, ToastKey, ToastTone, VisibleToast, empty_state,
+        ToastEntry, ToastHost, ToastKey, ToastTone, TooltipGroup, VisibleToast, empty_state,
         filter_searchable_options, keycaps, matches_search_query, normalize_scope_selection,
         preference_card, preference_group, preference_select, preference_switch, reactive_tooltip,
         ripple_ring_spec, styled_tooltip, taprelay_scrollbar_theme, toggle_scope_selection,

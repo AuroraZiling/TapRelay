@@ -1,7 +1,12 @@
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use nsh_base::{ButtonElement, TooltipElement, button, tooltip};
-use nsh_core::{Checked, prelude::*};
+use nsh_core::{
+    Checked,
+    geometry::{Along, Axis},
+    overlay::HINT_DELAY,
+    prelude::*,
+};
 
 use crate::{
     icons::{IconName, icon},
@@ -181,6 +186,15 @@ impl Button {
         self
     }
 
+    pub fn grouped_tooltip(
+        self,
+        group: TooltipGroup,
+        label: impl IntoReactive<SharedString>,
+    ) -> Self {
+        let label = label.into_reactive();
+        self.with_style(move |button| group.attach(button, label))
+    }
+
     pub fn selected(mut self, selected: impl IntoReactive<bool>) -> Self {
         self.selected = selected.into_reactive();
         self
@@ -272,13 +286,149 @@ impl Button {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct TooltipGroup {
+    axis: Axis,
+    host: Signal<Option<Memo<SharedString>>>,
+    active: Signal<Option<Memo<SharedString>>>,
+    position: AnimatedValue,
+    pending_hide: Stored<Option<Spawned<()>>>,
+}
+
+impl TooltipGroup {
+    pub fn row() -> Self {
+        Self::new(Axis::Horizontal)
+    }
+
+    pub fn column() -> Self {
+        Self::new(Axis::Vertical)
+    }
+
+    fn new(axis: Axis) -> Self {
+        Self {
+            axis,
+            host: signal(None),
+            active: signal(None),
+            position: animated_value(0.0),
+            pending_hide: stored(None),
+        }
+    }
+
+    fn show(self, label: Memo<SharedString>, center: f32, reason: HintReason) {
+        let handoff = self.pending_hide.replace(None);
+        let slide = handoff.is_some() && reason != HintReason::Focus && !untracked(reduce_motion);
+        if let Some(task) = handoff {
+            task.cancel();
+        }
+        if slide {
+            let _ = self.position.timing(center, 120.0, Easing::EaseOut);
+        } else {
+            // Keep one native popup for the whole hover, translating from its first trigger.
+            self.host.set(Some(label));
+            self.position.set_offset(-center);
+            self.position.set(center);
+        }
+        self.active.set(Some(label));
+    }
+
+    fn dismiss(self) {
+        if let Some(task) = self.pending_hide.replace(None) {
+            task.cancel();
+        }
+        self.host.set(None);
+        self.active.set(None);
+    }
+
+    pub(super) fn attach<B: ComponentBuilder + ParentElement>(
+        self,
+        trigger: B,
+        label: impl IntoReactive<SharedString>,
+    ) -> B {
+        let frame = stored(Bounds::<Points>::default());
+        let crossing = stored(false);
+        let label = label.into_reactive();
+        let label = computed(move || label.get());
+        cleanup(move || {
+            if self.active.get_untracked() == Some(label)
+                || self.host.get_untracked() == Some(label)
+            {
+                self.dismiss();
+            }
+        });
+        let bubble = overlay()
+            .hint(move || {
+                if self.active.get().is_some() {
+                    Duration::ZERO
+                } else {
+                    HINT_DELAY
+                }
+            })
+            .hint_open(move || Some(self.host.get() == Some(label)))
+            .placement(match self.axis {
+                Axis::Horizontal => Placement::Top,
+                Axis::Vertical => Placement::Right,
+            })
+            .align(Align::Center)
+            .offset(px(4.0))
+            .margin(px(4.0))
+            .pointer_events(PointerEvents::None)
+            .on_hint_show(move |why: &HintReason| {
+                crossing.replace(false);
+                self.show(label, frame.get().center().along(self.axis).0, *why);
+            })
+            .on_hint_hide(move |why: &HintReason| {
+                if self.active.get_untracked() != Some(label) {
+                    return;
+                }
+                if *why == HintReason::Pointer && crossing.replace(false) {
+                    // Bridge the narrow gap between adjacent buttons.
+                    let task = set_timeout(Duration::from_millis(80), move || {
+                        self.pending_hide.replace(None);
+                        self.dismiss();
+                    });
+                    self.pending_hide.replace(Some(task));
+                } else {
+                    self.dismiss();
+                }
+            });
+        let bubble = match self.axis {
+            Axis::Horizontal => bubble.bind_translate_x(&self.position),
+            Axis::Vertical => bubble.bind_translate_y(&self.position),
+        };
+        trigger
+            .on_layout(move |bounds: &Bounds<Points>| {
+                frame.replace(*bounds);
+            })
+            .on_mouse_leave(move |event: &MouseEvent| {
+                let size = frame.get().size;
+                let across = self.axis.invert();
+                let along = event.position.along(self.axis).0;
+                let extent = size.along(self.axis).0;
+                crossing.replace(
+                    (0.0..=size.along(across).0).contains(&event.position.along(across).0)
+                        && (-extent..=2.0 * extent).contains(&along),
+                );
+            })
+            .child(tooltip_bubble(bubble, move || {
+                self.active
+                    .get()
+                    .map(|active| active.get())
+                    .unwrap_or_default()
+            }))
+    }
+}
+
 pub fn styled_tooltip(content: impl Into<SharedString>) -> TooltipElement {
     reactive_tooltip(content.into())
 }
 
 pub fn reactive_tooltip(content: impl IntoReactive<SharedString>) -> TooltipElement {
+    tooltip_bubble(tooltip(), content)
+}
+
+fn tooltip_bubble<T: ParentElement>(bubble: T, content: impl IntoReactive<SharedString>) -> T {
     // Keep the label's measured width: stretching to the rounded popup can wrap its last glyph.
-    tooltip()
+    bubble
         .flex_row()
         .px(rems(0.5))
         .py(rems(0.25))

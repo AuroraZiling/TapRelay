@@ -11,6 +11,7 @@ behind a tooltip. Only blocking failures warrant a red banner.
 | Surface | Trigger and response | Reduced motion |
 | --- | --- | --- |
 | Frame and navigation | Hover, press and selection use the short control color transition (120 ms). Sidebar width follows the 200 ms ease-in-out layout transition. Navigation replaces content directly to preserve window hit areas. | Show destination immediately. |
+| Tooltip groups | Keep the initial hover delay. Between adjacent icons in one row or column, slide the bubble to the new trigger in 120 ms, easing out. Keyboard focus and unrelated groups switch directly. | Switch directly. |
 | Page scrolling | Fade content over 12 pt at each edge with more content beyond it. Keep scrollbars and jump destinations clear. | Follow scroll position directly. |
 | Overview | Status text and listen/stop glyph switch immediately; the signal changes color. A matched input triggers the bounded status ripple. Full passthrough replaces the ordinary status with the exit instruction. | Static signal and text, no ripple. |
 | Receivers and setup | Only active scanning shimmers and pending connections spin. Step changes replace content and advance the progress bar. The test updates the shortcut count in place; the status dot changes color on the first match using the shared 120 ms transition. | Static status, direct step and count updates. |

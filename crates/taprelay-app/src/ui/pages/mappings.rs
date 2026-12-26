@@ -5,7 +5,8 @@ pub use dialog::mapping_leave_dialog_modal;
 
 use crate::presenter::presentation::MappingRow;
 use taprelay_ui::{
-    ActionAlert, Button, Card, IconName, PageScroll, adaptive_color, empty_state, icon, keycaps,
+    ActionAlert, Button, Card, IconName, PageScroll, TooltipGroup, adaptive_color, empty_state,
+    icon, keycaps,
     nsh_core::prelude::*,
     reactive_tooltip,
     typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_SMALL},
@@ -204,6 +205,7 @@ fn render_mapping_row(ctx: &UiContext, row_sig: ReadSignal<MappingRow>) -> AnyEl
             key_flow(input_keys(inputs), keycaps(output)).label(SharedString::from(label))
         }));
 
+    let tips = TooltipGroup::row();
     let edit_id = format!("mapping-edit-{row_id}");
     let edit_ref = element_ref();
     ctx.register_element(edit_id.clone(), edit_ref);
@@ -220,14 +222,14 @@ fn render_mapping_row(ctx: &UiContext, row_sig: ReadSignal<MappingRow>) -> AnyEl
         .test_id(edit_id)
         .icon(IconName::Pencil)
         .optional_accessibility_label(move || Some(edit_label.get()))
+        .grouped_tooltip(tips, edit_label)
         .disabled(mapping_busy)
         .with_style(move |b| {
-            b.tooltip(reactive_tooltip(edit_label))
-                .on_layout(move |_: &Bounds<Points>| {
-                    if ctx_edit_focus.take_pending_focus(&edit_focus_id) {
-                        edit_ref.focus();
-                    }
-                })
+            b.on_layout(move |_: &Bounds<Points>| {
+                if ctx_edit_focus.take_pending_focus(&edit_focus_id) {
+                    edit_ref.focus();
+                }
+            })
         })
         .on_press(move || {
             ctx_edit.dispatch(UiCommand::Mapping("edit", id_for_edit.clone()));
@@ -246,7 +248,7 @@ fn render_mapping_row(ctx: &UiContext, row_sig: ReadSignal<MappingRow>) -> AnyEl
         .on_press(move || {
             ctx_del.dispatch(UiCommand::Mapping("delete", id_for_del.clone()));
         })
-        .with_style(move |b| b.tooltip(reactive_tooltip(delete_label)));
+        .grouped_tooltip(tips, delete_label);
 
     let actions_col = view()
         .flex_row()

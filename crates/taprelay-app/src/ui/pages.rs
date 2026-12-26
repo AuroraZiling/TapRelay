@@ -10,7 +10,7 @@ pub mod wizard;
 use crate::presenter::action::Action;
 use nsh_core::prelude::*;
 use taprelay_ui::{
-    ActionAlert, Button, IconName, ShimmerText, StatusTone, Tag, adaptive_color,
+    ActionAlert, Button, IconName, ShimmerText, StatusTone, Tag, TooltipGroup, adaptive_color,
     typography::DESCRIPTION,
 };
 
@@ -223,10 +223,11 @@ pub(crate) fn render_copy_diagnostics_button(ctx: &UiContext) -> Button {
 pub(crate) fn render_receiver_actions(ctx: &UiContext) -> Vec<AnyElement> {
     let ui = ctx.ui;
     let scanning = computed(move || ui.with(|u| u.scanning));
+    let tips = TooltipGroup::row();
     let ctx_copy = ctx.clone();
-    let diagnostics = ctx.tr("diagnostics.copy");
+    let diagnostics = SharedString::from(ctx.tr("diagnostics.copy"));
     let ctx_refresh = ctx.clone();
-    let refresh = ctx.tr("receiver.refresh");
+    let refresh = SharedString::from(ctx.tr("receiver.refresh"));
     let ctx_settings = ctx.clone();
     let settings = SharedString::from(ctx.tr("receiver.open.settings"));
 
@@ -234,14 +235,14 @@ pub(crate) fn render_receiver_actions(ctx: &UiContext) -> Vec<AnyElement> {
         Button::ghost()
             .test_id("copy-connection-diagnostics")
             .icon(IconName::ScrollText)
-            .tooltip(diagnostics.clone())
+            .grouped_tooltip(tips, diagnostics.clone())
             .accessibility_label(diagnostics)
             .on_press(move || ctx_copy.dispatch(UiCommand::CopyDiagnostics))
             .into_element(),
         Button::ghost()
             .test_id("receiver-refresh")
             .icon(IconName::RefreshCw)
-            .tooltip(refresh.clone())
+            .grouped_tooltip(tips, refresh.clone())
             .accessibility_label(refresh)
             .disabled(scanning)
             .on_press(move || ctx_refresh.dispatch(UiCommand::App(Action::Refresh, String::new())))

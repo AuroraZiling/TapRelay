@@ -6,7 +6,7 @@ use nsh_core::{geometry::Axis, prelude::*};
 use crate::{
     components::{
         IntoSelectionProp,
-        button::{ButtonSize, reactive_tooltip},
+        button::{ButtonSize, TooltipGroup},
     },
     icons::{IconName, icon},
     theme::{RADIUS_MD_PT, RADIUS_SM_PT, adaptive_color},
@@ -182,6 +182,7 @@ impl<V: Clone + PartialEq + 'static> IntoElement for SegmentedControl<V> {
             group = group.test_id(&id);
         }
 
+        let tips = icons_only.then(TooltipGroup::row);
         for option in self.options {
             let value_for_state = option.value.clone();
             let value_for_press = option.value;
@@ -244,13 +245,13 @@ impl<V: Clone + PartialEq + 'static> IntoElement for SegmentedControl<V> {
             if let Some(leading) = option.leading_icon {
                 item = item.child(icon(leading).size(icon_len).color(fg_color));
             }
-            if icons_only {
+            if let Some(tips) = tips {
                 item = item
                     .w(rems(icon_width))
                     .rounded_full()
                     .hover(|s| s.bg(adaptive_color(|p| p.foreground.opacity(0.06))))
-                    .active(|s| s.bg(adaptive_color(|p| p.foreground.opacity(0.12))))
-                    .tooltip(reactive_tooltip(opt_label));
+                    .active(|s| s.bg(adaptive_color(|p| p.foreground.opacity(0.12))));
+                item = tips.attach(item, opt_label);
             } else {
                 item = item
                     .px(pad_x)

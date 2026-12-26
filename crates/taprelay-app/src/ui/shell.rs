@@ -1,8 +1,8 @@
 use crate::presenter::action::Action;
 use nsh_core::prelude::*;
 use taprelay_ui::{
-    Button, IconName, RADIUS_MD_PT, RADIUS_XL_PT, SegmentOption, SegmentedControl, adaptive_color,
-    app_icon, icon, shell_nav_active_bg, shell_nav_hover_bg, shell_surface,
+    Button, IconName, RADIUS_MD_PT, RADIUS_XL_PT, SegmentOption, SegmentedControl, TooltipGroup,
+    adaptive_color, app_icon, icon, shell_nav_active_bg, shell_nav_hover_bg, shell_surface,
     taprelay_scrollbar_theme,
     typography::{BODY, CONTROL_LINE_HEIGHT, CONTROL_SMALL, DESCRIPTION, TITLE, TITLE_COMPACT},
 };
@@ -314,6 +314,7 @@ fn render_navigation(ctx: &UiContext) -> AnyElement {
     let locale = computed(move || ui.with(|u| u.locale.clone()));
 
     let nav_state = computed(move || (locale.get(), collapsed.get()));
+    let tips = TooltipGroup::column();
 
     let make_item = {
         let ctx = ctx.clone();
@@ -323,7 +324,7 @@ fn render_navigation(ctx: &UiContext) -> AnyElement {
             dynamic(move || {
                 let (_loc, is_collapsed) = nav_state.get();
                 let ctx_press = ctx.clone();
-                let label_str = untracked(|| ctx.tr(TITLES[page]));
+                let label_str = SharedString::from(untracked(|| ctx.tr(TITLES[page])));
                 let ink = move || {
                     adaptive_color(|p| {
                         if selected.get() {
@@ -336,7 +337,6 @@ fn render_navigation(ctx: &UiContext) -> AnyElement {
                 untracked(move || {
                     let mut btn = Button::ghost()
                         .test_id(test_id)
-                        .tooltip(label_str.clone())
                         .accessibility_label(label_str.clone())
                         .full_width()
                         .selected(selected)
@@ -360,6 +360,11 @@ fn render_navigation(ctx: &UiContext) -> AnyElement {
                                 .when(!is_collapsed, |b| b.px(rems(0.5)))
                         });
 
+                    btn = if page == 3 {
+                        btn.tooltip(label_str.clone())
+                    } else {
+                        btn.grouped_tooltip(tips, label_str.clone())
+                    };
                     btn = btn.child(icon(icon_name).size(rems(1.0)).color(ink));
                     if !is_collapsed {
                         btn = btn.justify_start().child(

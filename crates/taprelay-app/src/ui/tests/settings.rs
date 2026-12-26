@@ -308,6 +308,42 @@ fn login_approval_refreshes_from_the_os_and_pending_registration_can_be_cancelle
 }
 
 #[test]
+fn about_links_handoff_one_tooltip_and_dismiss_on_exit() {
+    let mut session = open_sized(900., 500.);
+    session.app.press("id:nav-3").unwrap();
+    session.settle();
+    session.app.press("id:jump-about").unwrap();
+    session.settle();
+
+    session.app.hover("id:homepage").unwrap();
+    session.app.wait_for("text:Homepage").unwrap();
+    session.app.hover("id:repository").unwrap();
+    assert!(session.app.screen().shows("Repository"));
+    assert!(!session.app.screen().shows("Homepage"));
+
+    session.app.hover("id:about-links").unwrap();
+    assert!(session.app.screen().shows("Repository"));
+    session.app.hover("id:license").unwrap();
+    assert!(session.app.screen().shows("GPL-3.0-Only"));
+    assert!(!session.app.screen().shows("Repository"));
+    session.app.hover("id:repository").unwrap();
+    session.settle();
+    assert!(session.app.screen().shows("Repository"));
+    assert!(!session.app.screen().shows("GPL-3.0-Only"));
+
+    session.app.hover("id:jump-about").unwrap();
+    assert!(!session.app.screen().shows("Repository"));
+
+    session.app.hover("id:license").unwrap();
+    session.app.wait_for("text:GPL-3.0-Only").unwrap();
+    session.app.hover("id:about-links").unwrap();
+    session
+        .app
+        .wait_for_gone("text:GPL-3.0-Only", Duration::from_secs(1))
+        .unwrap();
+}
+
+#[test]
 fn section_shortcuts_focus_a_visible_control_without_changing_settings() {
     let mut session = open_sized(900., 500.);
     let focus = FocusObserver::install(&mut session.app);

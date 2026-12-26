@@ -8,8 +8,8 @@ use nsh_base::{SelectItem, SwitchElement};
 use nsh_core::{LineHeight, prelude::*};
 use taprelay_ui::{
     Button, IconName, PageScroll, RADIUS_XL_PT, SegmentOption, SegmentedControl, Tag, TagTone,
-    adaptive_color, app_icon, icon, preference_card, preference_group, preference_select,
-    preference_switch, reactive_tooltip,
+    TooltipGroup, adaptive_color, app_icon, icon, preference_card, preference_group,
+    preference_select, preference_switch, reactive_tooltip,
     typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_COMPACT, DESCRIPTION_SMALL, TITLE_SMALL},
 };
 
@@ -708,7 +708,9 @@ fn render_notifications_section(ctx: &UiContext) -> AnyElement {
 fn render_about_section(ctx: &UiContext) -> AnyElement {
     let ui = ctx.ui;
 
+    let tips = TooltipGroup::row();
     let about_links = view()
+        .test_id("about-links")
         .flex_row()
         .items_center()
         .gap(rems(0.5))
@@ -758,12 +760,7 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
                     .optional_accessibility_label(move || {
                         Some(SharedString::from(ctx_a11y.tr(label_key)))
                     })
-                    .with_style(move |b| {
-                        let ctx_t = ctx_tip.clone();
-                        b.tooltip(reactive_tooltip(move || {
-                            SharedString::from(ctx_t.tr(label_key))
-                        }))
-                    })
+                    .grouped_tooltip(tips, move || SharedString::from(ctx_tip.tr(label_key)))
                     .on_press(move || {
                         ctx_cmd.dispatch(UiCommand::App(action, String::new()));
                     })

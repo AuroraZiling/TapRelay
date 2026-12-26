@@ -2,7 +2,6 @@ use std::{
     collections::VecDeque,
     future::Future,
     pin::Pin,
-    rc::Rc,
     sync::{Arc, Mutex, mpsc},
     task::{Context, Poll, Waker},
     time::Duration,
@@ -34,35 +33,6 @@ use super::context::{UiCommand, UiContext};
 pub fn EmptyRoot() -> impl IntoElement {
     view()
 }
-
-struct SendHeadless {
-    controller: Controller,
-    geometry: Geometry,
-}
-
-impl SendHeadless {
-    fn new(controller: Controller, geometry: Geometry) -> Self {
-        assert!(
-            !matches!(controller.desktop, Shell::Native(_)),
-            "headless_root requires Shell::Headless or Shell::Proxy, not Shell::Native"
-        );
-        assert!(
-            Rc::strong_count(&controller.foreground_app_icons) == 1
-                && Rc::weak_count(&controller.foreground_app_icons) == 0,
-            "Controller.foreground_app_icons must not have aliased Rc clones before moving to the engine thread"
-        );
-        Self {
-            controller,
-            geometry,
-        }
-    }
-}
-
-// SAFETY: `SendHeadless::new` verifies that `controller.desktop` holds no UI-thread `Shell::Native`
-// handle and that the sole `!Send` field (`Rc<RefCell<ForegroundAppIcons>>`) has unique ownership
-// (`strong_count == 1 && weak_count == 0`), so no reference remains on the constructing thread when
-// ownership transfers once into the NSH engine thread.
-unsafe impl Send for SendHeadless {}
 
 type HandleJob = Box<dyn FnOnce(&UiContext) + Send>;
 
@@ -212,32 +182,8 @@ pub(crate) fn production_root(pre: PreGui) -> Root {
     .tokens(taprelay_ui::theme_tokens())
 }
 
-pub fn headless_root(controller: Controller, geometry: Geometry) -> Root {
-    let payload = Mutex::new(Some(SendHeadless::new(controller, geometry)));
-    headless_root_with(move || {
-        let taken = payload
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-            .expect("headless_root factory runs once");
-        (taken.controller, taken.geometry)
-    })
-}
-
 pub fn headless_root_with(make: impl FnOnce() -> (Controller, Geometry) + Send + 'static) -> Root {
     build_headless_root(make, None)
-}
-
-pub fn headless_app(controller: Controller, geometry: Geometry) -> (Root, HeadlessHandle) {
-    let payload = Mutex::new(Some(SendHeadless::new(controller, geometry)));
-    headless_app_with(move || {
-        let taken = payload
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-            .expect("headless_app factory runs once");
-        (taken.controller, taken.geometry)
-    })
 }
 
 pub fn headless_app_with(

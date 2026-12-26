@@ -17,7 +17,7 @@ use crate::{
         presentation::Presentation,
     },
     runtime::{Runtime, worker::RuntimeHandle},
-    ui::app::{HeadlessHandle, headless_app},
+    ui::app::{HeadlessHandle, headless_app_with},
 };
 use nsh_core::{Command, LiveRegion, MountItem, NodeId, Points, prelude::*};
 use nsh_engine::{Clock, EngineConfig, Idiom, Os};
@@ -136,69 +136,74 @@ pub(super) fn open_with_config(
 ) -> TestSession {
     config.options.theme = Theme::Light;
     let folder = TempConfigDir::new();
+    let config_path = folder.path().join("config.json");
     let geometry = Geometry {
         width,
         height,
         ..config.window
     };
-    let runtime = RuntimeHandle::spawn(
-        config,
-        move |config| {
-            let mut runtime = Runtime::new(config);
-            runtime.state.adapter = true;
-            runtime.state.peripheral = true;
-            runtime.state.service = true;
-            runtime.state.broadcasting = true;
-            if let Some(transport) = transport {
-                runtime.set_headless_transport(transport);
-            }
-            runtime.headless_tick();
-            runtime
-        },
-        Runtime::headless_tick,
-        64,
-    )
-    .unwrap();
-    let mut controller = Controller::new(
-        runtime,
-        folder.path().join("config.json"),
-        None,
-        Shell::Headless {
-            autostart: false,
-            foreground: true,
-            running_apps: Vec::new(),
-            notifications: Default::default(),
-            bluetooth_settings_opened: false,
-            login_status: None,
-            login_settings_opened: false,
-            notification_permission: Default::default(),
-            notification_settings_opened: false,
-        },
-        Default::default(),
-        None,
-    )
-    .unwrap();
-    controller.hidden = false;
-    controller.startup_pending = false;
-    // The first macOS permission sample is not a grant that should restart Bluetooth.
-    controller.passed = true;
-    open_controller(width, height, controller, geometry, folder)
+    open_controller_with(width, height, folder, move || {
+        let runtime = RuntimeHandle::spawn(
+            config,
+            move |config| {
+                let mut runtime = Runtime::new(config);
+                runtime.state.adapter = true;
+                runtime.state.peripheral = true;
+                runtime.state.service = true;
+                runtime.state.broadcasting = true;
+                if let Some(transport) = transport {
+                    runtime.set_headless_transport(transport);
+                }
+                runtime.headless_tick();
+                runtime
+            },
+            Runtime::headless_tick,
+            64,
+        )
+        .unwrap();
+        let mut controller = Controller::new(
+            runtime,
+            config_path,
+            None,
+            Shell::Headless {
+                autostart: false,
+                foreground: true,
+                running_apps: Vec::new(),
+                notifications: Default::default(),
+                bluetooth_settings_opened: false,
+                login_status: None,
+                login_settings_opened: false,
+                notification_permission: Default::default(),
+                notification_settings_opened: false,
+            },
+            Default::default(),
+            None,
+        )
+        .unwrap();
+        controller.hidden = false;
+        controller.startup_pending = false;
+        // The first macOS permission sample is not a grant that should restart Bluetooth.
+        controller.passed = true;
+        (controller, geometry)
+    })
 }
 
-pub(super) fn open_controller(
+pub(super) fn open_controller_with(
     width: f32,
     height: f32,
-    controller: Controller,
-    mut geometry: Geometry,
     folder: TempConfigDir,
+    make: impl FnOnce() -> (Controller, Geometry) + Send + 'static,
 ) -> TestSession {
-    geometry.width = width;
-    geometry.height = height;
     let viewport = Size::new(
         px(width.max(Geometry::MIN_WIDTH)),
         px(height.max(Geometry::MIN_HEIGHT)),
     );
-    let (root, handle) = headless_app(controller, geometry);
+    let (root, handle) = headless_app_with(move || {
+        let (controller, mut geometry) = make();
+        geometry.width = width;
+        geometry.height = height;
+        (controller, geometry)
+    });
     let mut engine_config = EngineConfig::new(root);
     engine_config.viewport = viewport;
     engine_config.clock = Clock::manual(SystemTime::UNIX_EPOCH);

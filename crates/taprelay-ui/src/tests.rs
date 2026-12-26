@@ -361,7 +361,7 @@ fn ModalAndCaptureHarness() -> impl IntoElement {
                 .label("Reopen dialog")
                 .on_press(move || open.set(true)),
         )
-        .child(when(open, move || {
+        .child(ModalCard::host(open, move || {
             ModalCard::new()
                 .title("Edit Binding")
                 .close_on_escape(move || !capturing.get())
@@ -473,6 +473,8 @@ fn modal_card_escape_lock_and_capture_button_clear_isolation_work_in_headless() 
         "text:Open: false / Capturing: false / Saved: false / Presses: 2 / Clears: 1 / Cancels: 2 / CancelRoot: false",
     )
     .unwrap();
+    app.press("text:Reopen dialog").unwrap();
+    app.wait_for("text:Edit Binding").unwrap();
 }
 
 #[component]

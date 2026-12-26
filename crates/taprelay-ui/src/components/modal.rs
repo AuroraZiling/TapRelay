@@ -30,6 +30,30 @@ impl Default for ModalCard {
 }
 
 impl ModalCard {
+    pub fn host<E: IntoElement>(
+        open: impl IntoReactive<bool>,
+        render: impl Fn() -> E + 'static,
+    ) -> View {
+        let open = open.into_reactive();
+        let modal = when(open.clone(), render);
+        // NSH slides the entire native dialog, including its exit snapshot.
+        // Keep the tint on the stationary host and hit testing in the dialog.
+        view()
+            .absolute()
+            .inset_0()
+            .pointer_events(PointerEvents::BoxNone)
+            .bg(move || {
+                if open.get() {
+                    Hsla::black().opacity(0.45).into()
+                } else {
+                    AdaptiveColor::TRANSPARENT
+                }
+            })
+            .transition_colors()
+            .duration(nsh_core::navigation::FADE.as_millis() as f32)
+            .child(modal)
+    }
+
     pub fn new() -> Self {
         Self {
             title: None,
@@ -193,7 +217,13 @@ impl IntoElement for ModalCard {
             .items_center()
             .justify_center()
             .p(rems(1.0))
-            .bg(Hsla::black().opacity(0.45))
+            // Direct2D skips a transparent solid fill. Record the full window bounds
+            // so NSH's exit bitmap doesn't crop and offset the card a second time.
+            .when(cfg!(windows), |v| {
+                v.bg_linear_to_b()
+                    .gradient_from(AdaptiveColor::TRANSPARENT)
+                    .gradient_to(AdaptiveColor::TRANSPARENT)
+            })
             .child(
                 view()
                     .absolute()

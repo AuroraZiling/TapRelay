@@ -3,6 +3,7 @@ use crate::presenter::{
     presentation::{Presentation, updates::UpdateStatus},
 };
 use nsh_core::prelude::*;
+use taprelay_ui::ModalCard;
 
 use super::{context::UiContext, pages};
 
@@ -35,7 +36,7 @@ pub fn render_active_dialog(ctx: &UiContext) -> AnyElement {
     let active = ctx.active_dialog;
     let is_open = computed(move || active.get() != 0);
 
-    when(is_open, move || {
+    ModalCard::host(is_open, move || {
         let ctx = ctx.clone();
         dynamic(move || {
             let which = active.get();

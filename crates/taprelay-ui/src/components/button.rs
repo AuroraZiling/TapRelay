@@ -6,7 +6,7 @@ use nsh_core::{Checked, prelude::*};
 use crate::{
     icons::{IconName, icon},
     theme::{Palette, RADIUS_MD_PT, RADIUS_SM_PT, adaptive_color},
-    typography::{CONTROL_SMALL, DESCRIPTION_COMPACT},
+    typography::{CONTROL_LINE_HEIGHT, CONTROL_SMALL, DESCRIPTION_COMPACT},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -273,7 +273,10 @@ impl Button {
 }
 
 pub fn styled_tooltip(content: impl Into<SharedString>) -> TooltipElement {
-    let content = content.into();
+    reactive_tooltip(content.into())
+}
+
+pub fn reactive_tooltip(content: impl IntoReactive<SharedString>) -> TooltipElement {
     tooltip()
         .px(rems(0.5))
         .py(rems(0.25))
@@ -598,6 +601,7 @@ impl IntoElement for Button {
                     .min_w(px(0.0))
                     .max_w_full()
                     .text_size(font_len)
+                    .line_height(CONTROL_LINE_HEIGHT)
                     .text_color(move || fg_lbl())
                     .truncate(),
             );

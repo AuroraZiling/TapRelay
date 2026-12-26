@@ -4,10 +4,10 @@ use nsh_base::{MenuEvent, MenuPresentation, OpenChangeReason, button, menu, menu
 use nsh_core::prelude::*;
 
 use crate::{
-    components::{IntoCollectionProp, tag::Tag},
+    components::IntoCollectionProp,
     icons::{IconName, chevron_down, icon},
     theme::{RADIUS_LG_PT, RADIUS_MD_PT, RADIUS_SM_PT, adaptive_color},
-    typography::CONTROL_SMALL,
+    typography::{CONTROL_LINE_HEIGHT, CONTROL_SMALL},
 };
 
 pub const ALL_APPS_SCOPE_ID: &str = "";
@@ -164,7 +164,7 @@ impl IntoElement for ScopePicker {
             .accessibility_label
             .map(|lbl| computed(move || lbl.get()));
 
-        let resolved_chips = computed(move || {
+        let selected_labels = computed(move || {
             let active = normalized.get();
             let opts = options_memo.get();
             let mut chosen: Vec<SharedString> = opts
@@ -180,14 +180,7 @@ impl IntoElement for ScopePicker {
             chosen
         });
 
-        let trigger_summary = computed(move || {
-            resolved_chips
-                .get()
-                .iter()
-                .map(SharedString::as_ref)
-                .collect::<Vec<_>>()
-                .join(", ")
-        });
+        let trigger_summary = computed(move || selected_labels.with(|labels| labels.join(", ")));
 
         let trigger_ref = element_ref();
         let mut trigger_btn = button()
@@ -203,8 +196,8 @@ impl IntoElement for ScopePicker {
             .flex_row()
             .items_center()
             .justify_between()
-            .h(rems(1.875))
-            .px(rems(0.5))
+            .h(rems(2.0))
+            .px(rems(0.625))
             .gap(rems(0.375))
             .rounded(px(RADIUS_MD_PT))
             .bg(adaptive_color(|p| p.group_box))
@@ -227,34 +220,36 @@ impl IntoElement for ScopePicker {
             trigger_btn = trigger_btn.w_full();
         }
 
-        let chips_formatter = overflow_formatter;
         trigger_btn = trigger_btn
-            .child(
+            .child(dynamic(move || {
+                let labels = selected_labels.get();
+                let visible = labels.len().min(visible_limit);
+                let overflow = labels.len() - visible;
                 view()
                     .flex_1()
+                    .min_w(px(0.0))
                     .flex_row()
                     .items_center()
-                    .gap(rems(0.25))
-                    .overflow_hidden()
-                    .child(dynamic(move || {
-                        let all_labels = resolved_chips.get();
-                        let shown_count = all_labels.len().min(visible_limit);
-                        let overflow = all_labels.len().saturating_sub(shown_count);
-                        let mut row = view()
+                    .gap(rems(0.375))
+                    .child(
+                        text(labels[..visible].join(" / "))
                             .flex_1()
-                            .flex_row()
-                            .items_center()
-                            .gap(rems(0.25))
-                            .overflow_hidden();
-                        for lbl in all_labels.into_iter().take(shown_count) {
-                            row = row.child(Tag::secondary().label(lbl).max_w(rems(9.5)));
-                        }
-                        if overflow > 0 {
-                            row = row.child(Tag::neutral().label(chips_formatter(overflow)));
-                        }
-                        row
-                    })),
-            )
+                            .min_w(px(0.0))
+                            .text_size(CONTROL_SMALL)
+                            .line_height(CONTROL_LINE_HEIGHT)
+                            .text_color(adaptive_color(|p| p.foreground))
+                            .truncate(),
+                    )
+                    .when(overflow > 0, |row| {
+                        row.child(
+                            text(overflow_formatter(overflow))
+                                .flex_shrink_0()
+                                .text_size(CONTROL_SMALL)
+                                .line_height(CONTROL_LINE_HEIGHT)
+                                .text_color(adaptive_color(|p| p.muted_foreground)),
+                        )
+                    })
+            }))
             .child(
                 chevron_down()
                     .xsmall()
@@ -372,6 +367,7 @@ impl IntoElement for ScopePicker {
                             text(move || label_memo.get())
                                 .flex_1()
                                 .text_size(CONTROL_SMALL)
+                                .line_height(CONTROL_LINE_HEIGHT)
                                 .text_color(item_fg)
                                 .truncate(),
                         )

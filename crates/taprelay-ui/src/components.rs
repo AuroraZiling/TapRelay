@@ -4,10 +4,12 @@ pub mod capture_button;
 pub mod card;
 pub mod layout;
 pub mod modal;
+pub mod preferences;
 pub mod scope_picker;
 pub mod searchable_select;
 pub mod segmented;
 pub mod status;
+pub mod switch;
 pub mod tag;
 pub mod toasts;
 
@@ -17,11 +19,14 @@ use nsh_core::prelude::{Memo, Point, Points, Reactive, ReadSignal, Signal};
 
 pub use self::{
     alert::{ActionAlert, AlertTone},
-    button::{Button, ButtonSize, ButtonVariant, styled_tooltip},
-    capture_button::CaptureButton,
+    button::{Button, ButtonSize, ButtonVariant, reactive_tooltip, styled_tooltip},
+    capture_button::{CaptureButton, keycaps},
     card::Card,
-    layout::{BreadcrumbItem, Breadcrumbs, PageHeader, PageScroll, taprelay_scrollbar_theme},
+    layout::{
+        BreadcrumbItem, Breadcrumbs, PageHeader, PageScroll, empty_state, taprelay_scrollbar_theme,
+    },
     modal::ModalCard,
+    preferences::{preference_card, preference_group, preference_select},
     scope_picker::{
         ALL_APPS_SCOPE_ID, ScopeOption, ScopePicker, normalize_scope_selection,
         toggle_scope_selection,
@@ -35,6 +40,7 @@ pub use self::{
         RippleCanvas, RippleController, RippleRingSpec, ShimmerText, StatusCard, StatusIndicator,
         StatusTone, ripple_ring_spec,
     },
+    switch::{preference_switch, toggle_switch},
     tag::{Tag, TagTone},
     toasts::{
         DEFAULT_FEEDBACK_TIMEOUT, FeedbackToast, ProgressToast, ToastController, ToastEntry,

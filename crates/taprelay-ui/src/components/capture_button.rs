@@ -7,16 +7,87 @@ use crate::{
     components::button::styled_tooltip,
     icons::{IconName, icon},
     theme::{Palette, RADIUS_MD_PT, RADIUS_SM_PT, adaptive_color},
-    typography::CONTROL_SMALL,
+    typography::{CONTROL_LINE_HEIGHT, CONTROL_SMALL},
 };
+
+pub fn keycaps(keys: Vec<String>) -> View {
+    let compact = keys.len() <= 3 && keys.iter().all(|key| key.chars().count() <= 5);
+    view()
+        .flex_row()
+        .when(!compact, |row| row.flex_wrap())
+        .items_center()
+        .max_w_full()
+        .gap(rems(0.1875))
+        .children(keys.into_iter().map(|key| {
+            view()
+                .min_w(rems(1.25))
+                .h(rems(1.5))
+                .px(rems(0.3125))
+                .items_center()
+                .justify_center()
+                .rounded(px(RADIUS_SM_PT))
+                .border_1()
+                .border_b(px(2.0))
+                .border_color(adaptive_color(|p| p.input))
+                .bg(adaptive_color(|p| p.shell_solid))
+                .child(
+                    text(key)
+                        .text_size(CONTROL_SMALL)
+                        .line_height(CONTROL_LINE_HEIGHT)
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(adaptive_color(|p| p.foreground))
+                        .truncate(),
+                )
+        }))
+}
 
 type KeyHandler = Rc<dyn Fn(&KeyEvent)>;
 type CancelLayoutHandler = Rc<dyn Fn(Option<Bounds<Points>>)>;
 
+const KEY_INSET: Rems = rems(0.625);
+
+fn capture_pill<E: Styled>(element: E, recording: impl Fn() -> bool + Copy + 'static) -> E {
+    element
+        .max_w_full()
+        .min_h(rems(2.0))
+        .py(rems(0.25))
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .rounded(px(RADIUS_MD_PT))
+        .bg(move || {
+            if recording() {
+                adaptive_color(Palette::selected_tint_bg)
+            } else {
+                adaptive_color(|p| p.secondary)
+            }
+        })
+        .border_1()
+        .border_color(move || {
+            if recording() {
+                adaptive_color(|p| p.primary)
+            } else {
+                adaptive_color(|p| p.border)
+            }
+        })
+        .select_none()
+}
+
+fn shortcut_text(keys: &[String]) -> Text {
+    text(keys.join(" + "))
+        .min_w(px(0.0))
+        .max_w_full()
+        .text_size(CONTROL_SMALL)
+        .line_height(CONTROL_LINE_HEIGHT)
+        .font_weight(FontWeight::MEDIUM)
+}
+
 pub struct CaptureButton {
     label: Reactive<SharedString>,
+    keys: Option<Rc<dyn Fn() -> Vec<String>>>,
     recording: Reactive<bool>,
     empty: Reactive<bool>,
+    compact_add: Reactive<bool>,
     disabled: Reactive<bool>,
     clearable: Reactive<bool>,
     accessibility_label: Option<Reactive<SharedString>>,
@@ -39,11 +110,19 @@ pub struct CaptureButton {
 }
 
 impl CaptureButton {
+    pub fn read_only(keys: &[String]) -> View {
+        capture_pill(view(), || false)
+            .px(KEY_INSET)
+            .child(shortcut_text(keys).text_color(adaptive_color(|p| p.foreground)))
+    }
+
     pub fn new(label: impl IntoReactive<SharedString>) -> Self {
         Self {
             label: label.into_reactive(),
+            keys: None,
             recording: Reactive::Static(false),
             empty: Reactive::Static(false),
+            compact_add: Reactive::Static(false),
             disabled: Reactive::Static(false),
             clearable: Reactive::Static(false),
             accessibility_label: None,
@@ -66,6 +145,11 @@ impl CaptureButton {
         }
     }
 
+    pub fn keys(mut self, keys: impl Fn() -> Vec<String> + 'static) -> Self {
+        self.keys = Some(Rc::new(keys));
+        self
+    }
+
     pub fn recording(mut self, recording: impl IntoReactive<bool>) -> Self {
         self.recording = recording.into_reactive();
         self
@@ -73,6 +157,11 @@ impl CaptureButton {
 
     pub fn empty(mut self, empty: impl IntoReactive<bool>) -> Self {
         self.empty = empty.into_reactive();
+        self
+    }
+
+    pub fn compact_add(mut self, compact: impl IntoReactive<bool>) -> Self {
+        self.compact_add = compact.into_reactive();
         self
     }
 
@@ -177,6 +266,7 @@ impl IntoElement for CaptureButton {
         let label = computed(move || self.label.get());
         let recording = computed(move || self.recording.get());
         let empty = computed(move || self.empty.get());
+        let add_icon = computed(move || empty.get() && !recording.get() && self.compact_add.get());
         let disabled = computed(move || self.disabled.get());
         let clearable = computed(move || self.clearable.get());
         let effective_disabled = computed(move || disabled.get() && !recording.get());
@@ -215,22 +305,6 @@ impl IntoElement for CaptureButton {
             }
         };
 
-        let pill_bg = move || {
-            if recording.get() {
-                adaptive_color(Palette::selected_tint_bg)
-            } else {
-                adaptive_color(|p| p.secondary)
-            }
-        };
-
-        let pill_border = move || {
-            if recording.get() {
-                adaptive_color(|p| p.primary)
-            } else {
-                adaptive_color(|p| p.border)
-            }
-        };
-
         // `Some(true)` = Cancel active capture; `Some(false)` = Clear saved binding; `None` = hidden.
         let action_mode = computed(move || {
             if recording.get() {
@@ -242,13 +316,24 @@ impl IntoElement for CaptureButton {
             }
         });
         let show_action = computed(move || action_mode.get().is_some());
+        let inset = move || {
+            if add_icon.get() { rems(0.0) } else { KEY_INSET }
+        };
+        let key_labels = computed(move || {
+            if empty.get() && !recording.get() {
+                Vec::new()
+            } else {
+                self.keys.as_ref().map(|keys| keys()).unwrap_or_default()
+            }
+        });
 
-        let mut main_btn = button()
+        let mut main_btn = capture_pill(button(), move || recording.get())
             .disabled(move || effective_disabled.get())
             .selected(move || recording.get())
             .accessibility_label(move || {
                 let text_val = label.get();
                 Some(match a11y_label {
+                    Some(prefix) if empty.get() && !recording.get() => prefix.get(),
                     Some(prefix) => SharedString::from(format!("{}: {text_val}", prefix.get())),
                     None => text_val,
                 })
@@ -262,32 +347,24 @@ impl IntoElement for CaptureButton {
                 ..AccessibilityState::default()
             })
             .w_full()
-            .max_w_full()
-            .h(rems(2.0))
-            .pl(rems(0.625))
+            .pl(inset)
             .pr(move || {
                 if show_action.get() {
-                    rems(1.875)
+                    rems(2.0)
                 } else {
-                    rems(0.625)
+                    inset()
                 }
             })
             .min_w(move || {
                 if show_action.get() {
                     rems(3.5)
+                } else if add_icon.get() {
+                    rems(2.0)
                 } else {
                     rems(0.0)
                 }
             })
-            .flex_row()
-            .items_center()
-            .justify_center()
-            .rounded(px(RADIUS_MD_PT))
-            .bg(pill_bg)
-            .border_1()
-            .border_color(pill_border)
             .cursor_pointer()
-            .select_none()
             .transition_colors()
             .duration(120.0)
             .hover(move |s| {
@@ -299,15 +376,34 @@ impl IntoElement for CaptureButton {
                     }
                 })
             })
+            .active(move |s| {
+                s.bg(move || {
+                    if recording.get() {
+                        adaptive_color(Palette::selected_tint_active_bg)
+                    } else {
+                        adaptive_color(|p| p.secondary_active)
+                    }
+                })
+            })
             .focus_visible(|s| s.ring(px(2.0)).ring_color(adaptive_color(|p| p.ring)))
             .disabled_style(|s| s.opacity(0.5))
-            .child(
-                text(move || label.get())
-                    .min_w(px(0.0))
-                    .text_size(CONTROL_SMALL)
-                    .text_color(pill_fg)
-                    .truncate(),
-            );
+            .child(dynamic(move || {
+                if add_icon.get() {
+                    return icon(IconName::Plus).medium().color(pill_fg).into_element();
+                }
+                let keys = key_labels.get();
+                if keys.is_empty() {
+                    text(move || label.get())
+                        .min_w(px(0.0))
+                        .text_size(CONTROL_SMALL)
+                        .line_height(CONTROL_LINE_HEIGHT)
+                        .text_color(pill_fg)
+                        .truncate()
+                        .into_element()
+                } else {
+                    shortcut_text(&keys).text_color(pill_fg).into_element()
+                }
+            }));
 
         main_btn = main_btn.element_ref(&main_ref);
         if let Some(id) = self.test_id {
@@ -373,7 +469,7 @@ impl IntoElement for CaptureButton {
                     .key(btn_key)
                     .element_ref(&active_ref)
                     .accessibility_label(move || label_memo.map(|l| l.get()))
-                    .size(rems(1.25))
+                    .size(rems(1.5))
                     .flex_shrink_0()
                     .items_center()
                     .justify_center()
@@ -385,7 +481,7 @@ impl IntoElement for CaptureButton {
                     .focus_visible(|s| s.ring(px(2.0)).ring_color(adaptive_color(|p| p.ring)))
                     .child(
                         icon(IconName::X)
-                            .xsmall()
+                            .medium()
                             .color(adaptive_color(|p| p.muted_foreground)),
                     );
 

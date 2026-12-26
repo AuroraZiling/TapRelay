@@ -4,10 +4,13 @@ use nsh_base::{toggle, toggle_group};
 use nsh_core::{geometry::Axis, prelude::*};
 
 use crate::{
-    components::{IntoSelectionProp, button::ButtonSize},
+    components::{
+        IntoSelectionProp,
+        button::{ButtonSize, reactive_tooltip},
+    },
     icons::{IconName, icon},
     theme::{RADIUS_MD_PT, RADIUS_SM_PT, adaptive_color},
-    typography::{CONTROL, CONTROL_SMALL, DESCRIPTION_COMPACT},
+    typography::{CONTROL, CONTROL_LINE_HEIGHT, CONTROL_SMALL, DESCRIPTION_COMPACT},
 };
 
 #[derive(Clone)]
@@ -53,6 +56,7 @@ pub struct SegmentedControl<V: Clone + PartialEq + 'static> {
     selected: Reactive<V>,
     disabled: Reactive<bool>,
     size: ButtonSize,
+    icons_only: bool,
     accessibility_label: Option<Reactive<SharedString>>,
     test_id: Option<SharedString>,
     on_change: Option<SegmentChangeHandler<V>>,
@@ -68,6 +72,7 @@ impl<V: Clone + PartialEq + 'static> SegmentedControl<V> {
             selected: selected.into_selection_reactive(),
             disabled: Reactive::Static(false),
             size: ButtonSize::Small,
+            icons_only: false,
             accessibility_label: None,
             test_id: None,
             on_change: None,
@@ -85,6 +90,11 @@ impl<V: Clone + PartialEq + 'static> SegmentedControl<V> {
 
     pub fn size(mut self, size: ButtonSize) -> Self {
         self.size = size;
+        self
+    }
+
+    pub fn icons_only(mut self) -> Self {
+        self.icons_only = true;
         self
     }
 
@@ -114,6 +124,8 @@ impl<V: Clone + PartialEq + 'static> IntoElement for SegmentedControl<V> {
 
         let selected = self.selected;
         let on_change = self.on_change;
+        let icons_only = self.icons_only;
+        let icon_width = 2.375;
 
         let mut group = toggle_group()
             .axis(Some(Axis::Horizontal))
@@ -121,11 +133,50 @@ impl<V: Clone + PartialEq + 'static> IntoElement for SegmentedControl<V> {
             .flex_row()
             .items_center()
             .p(px(2.0))
-            .gap(px(2.0))
-            .rounded(px(RADIUS_MD_PT))
             .bg(adaptive_color(|p| p.muted))
-            .border_1()
-            .border_color(adaptive_color(|p| p.border));
+            .border_1();
+
+        if icons_only {
+            let values: Vec<_> = self.options.iter().map(|o| o.value.clone()).collect();
+            let current = selected.clone();
+            let selection = view()
+                .absolute()
+                .left(px(2.0))
+                .top(px(2.0))
+                .w(rems(icon_width))
+                .h(seg_height)
+                .rounded_full()
+                .bg(adaptive_color(|p| {
+                    if p.is_dark {
+                        p.secondary_hover
+                    } else {
+                        p.group_box
+                    }
+                }))
+                .border_1()
+                .border_color(adaptive_color(|p| {
+                    if p.is_dark { p.background } else { p.border }
+                }))
+                .shadow_sm()
+                .pointer_events(PointerEvents::None)
+                .translate_x(move || {
+                    let value = current.get();
+                    let index = values.iter().position(|v| *v == value).unwrap_or_default();
+                    rems(index as f32 * icon_width)
+                })
+                .transition_transform()
+                .ease_in_out()
+                .duration(|| if reduce_motion() { 0.0 } else { 150.0_f32 });
+            group = group
+                .rounded_full()
+                .border_color(adaptive_color(|p| p.preference_border()))
+                .child(selection);
+        } else {
+            group = group
+                .gap(px(2.0))
+                .rounded(px(RADIUS_MD_PT))
+                .border_color(adaptive_color(|p| p.border));
+        }
 
         if let Some(id) = self.test_id {
             group = group.test_id(&id);
@@ -139,7 +190,11 @@ impl<V: Clone + PartialEq + 'static> IntoElement for SegmentedControl<V> {
             let on_change = on_change.clone();
 
             let fg_color = move || {
-                if is_pressed.get() {
+                if !is_pressed.get() {
+                    adaptive_color(|p| p.muted_foreground)
+                } else if icons_only {
+                    adaptive_color(|p| p.foreground)
+                } else {
                     adaptive_color(|p| {
                         if p.is_dark {
                             p.primary_foreground
@@ -147,8 +202,6 @@ impl<V: Clone + PartialEq + 'static> IntoElement for SegmentedControl<V> {
                             p.primary
                         }
                     })
-                } else {
-                    adaptive_color(|p| p.muted_foreground)
                 }
             };
 
@@ -160,37 +213,21 @@ impl<V: Clone + PartialEq + 'static> IntoElement for SegmentedControl<V> {
                 }
             };
 
-            let opt_a11y = option.accessibility_label;
             let opt_label = option.label;
+            let opt_a11y = option
+                .accessibility_label
+                .unwrap_or_else(|| opt_label.clone());
             let mut item = toggle()
                 .pressed(move || is_pressed.get())
-                .accessibility_label(move || opt_a11y.as_ref().map(|l| l.get()))
+                .accessibility_label(move || Some(opt_a11y.get()))
                 .flex_row()
                 .items_center()
                 .justify_center()
                 .h(seg_height)
-                .px(pad_x)
-                .gap(rems(0.375))
-                .rounded(px(RADIUS_SM_PT))
-                .cursor_pointer()
                 .select_none()
-                .bg(bg_color)
                 .text_color(fg_color)
                 .transition_colors()
                 .duration(120.0)
-                .hover(move |s| {
-                    s.bg(move || {
-                        if is_pressed.get() {
-                            if dark() {
-                                adaptive_color(|p| p.primary)
-                            } else {
-                                adaptive_color(|p| p.group_box)
-                            }
-                        } else {
-                            adaptive_color(|p| p.accent.opacity(0.6))
-                        }
-                    })
-                })
                 .focus_visible(|s| s.ring(px(2.0)).ring_color(adaptive_color(|p| p.ring)))
                 .disabled_style(|s| s.opacity(0.5))
                 .on_change(move |_: &bool| {
@@ -207,12 +244,37 @@ impl<V: Clone + PartialEq + 'static> IntoElement for SegmentedControl<V> {
             if let Some(leading) = option.leading_icon {
                 item = item.child(icon(leading).size(icon_len).color(fg_color));
             }
-            item = item.child(
-                text(move || opt_label.get())
-                    .text_size(font_len)
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(fg_color),
-            );
+            if icons_only {
+                item = item
+                    .w(rems(icon_width))
+                    .rounded_full()
+                    .hover(|s| s.bg(adaptive_color(|p| p.foreground.opacity(0.06))))
+                    .active(|s| s.bg(adaptive_color(|p| p.foreground.opacity(0.12))))
+                    .tooltip(reactive_tooltip(opt_label));
+            } else {
+                item = item
+                    .px(pad_x)
+                    .gap(rems(0.375))
+                    .rounded(px(RADIUS_SM_PT))
+                    .cursor_pointer()
+                    .bg(bg_color)
+                    .hover(move |s| {
+                        s.bg(move || {
+                            if is_pressed.get() {
+                                bg_color()
+                            } else {
+                                adaptive_color(|p| p.accent.opacity(0.6))
+                            }
+                        })
+                    })
+                    .child(
+                        text(move || opt_label.get())
+                            .text_size(font_len)
+                            .line_height(CONTROL_LINE_HEIGHT)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(fg_color),
+                    );
+            }
             group = group.child(item);
         }
 

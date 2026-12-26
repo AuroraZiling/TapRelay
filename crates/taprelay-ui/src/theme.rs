@@ -246,6 +246,10 @@ impl Palette {
         self.sidebar_accent.opacity(0.80)
     }
 
+    pub fn preference_border(&self) -> Hsla {
+        self.border.opacity(if self.is_dark { 0.6 } else { 0.85 })
+    }
+
     pub fn selected_tint_bg(&self) -> Hsla {
         self.group_box
             .blend(self.primary.opacity(if self.is_dark { 0.12 } else { 0.10 }))

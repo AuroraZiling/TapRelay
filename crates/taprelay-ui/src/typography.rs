@@ -10,3 +10,4 @@ pub const DESCRIPTION_SMALL: Rems = rems(0.8125);
 pub const DESCRIPTION_COMPACT: Rems = rems(0.75);
 pub const CONTROL: Rems = rems(0.875);
 pub const CONTROL_SMALL: Rems = rems(0.8125);
+pub const CONTROL_LINE_HEIGHT: Rems = rems(1.0);

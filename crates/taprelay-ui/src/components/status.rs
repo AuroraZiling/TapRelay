@@ -215,8 +215,10 @@ impl IntoElement for StatusIndicator {
         let label = computed(move || self.label.get());
 
         let mut dot = view()
-            .size(rems(0.625))
+            .size(rems(0.5))
             .rounded_full()
+            .transition_colors()
+            .duration(120.0)
             .flex_shrink_0()
             .bg(move || tone.get().color());
 
@@ -227,7 +229,7 @@ impl IntoElement for StatusIndicator {
         let mut row = view()
             .flex_row()
             .items_center()
-            .gap(rems(0.75))
+            .gap(rems(0.5))
             .role(AccessibilityRole::Status)
             .accessibility_live_region(|| LiveRegion::Polite)
             .label(move || label.get())
@@ -247,6 +249,7 @@ impl IntoElement for StatusIndicator {
 }
 
 pub struct StatusCard {
+    leading: Option<AnyElement>,
     caption: Option<Reactive<SharedString>>,
     heading: Reactive<SharedString>,
     tone: Reactive<StatusTone>,
@@ -264,6 +267,7 @@ impl StatusCard {
         status_label: impl IntoReactive<SharedString>,
     ) -> Self {
         Self {
+            leading: None,
             caption: None,
             heading: heading.into_reactive(),
             tone: tone.into_reactive(),
@@ -273,6 +277,11 @@ impl StatusCard {
             extra: None,
             test_id: None,
         }
+    }
+
+    pub fn leading(mut self, leading: impl IntoElement) -> Self {
+        self.leading = Some(leading.into_element());
+        self
     }
 
     pub fn caption(mut self, caption: impl IntoReactive<SharedString>) -> Self {
@@ -320,7 +329,8 @@ impl IntoElement for StatusCard {
 
         let mut left_col = view()
             .flex_1()
-            .gap(rems(0.5))
+            .min_w(px(0.0))
+            .gap(rems(0.3125))
             .on_layout(move |b: &Bounds<Points>| left_col_origin.set(b.origin));
         if let Some(caption) = self.caption {
             left_col = left_col.child(
@@ -335,6 +345,8 @@ impl IntoElement for StatusCard {
                     .role(AccessibilityRole::Header)
                     .accessibility_level(2u32)
                     .text_size(TITLE)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .truncate()
                     .text_color(adaptive_color(|p| p.foreground)),
             )
             .child(
@@ -359,8 +371,11 @@ impl IntoElement for StatusCard {
             .items_center()
             .justify_between()
             .gap(rems(1.0))
-            .on_layout(move |b: &Bounds<Points>| content_origin.set(b.origin))
-            .child(left_col);
+            .on_layout(move |b: &Bounds<Points>| content_origin.set(b.origin));
+        if let Some(leading) = self.leading {
+            content_row = content_row.child(leading);
+        }
+        content_row = content_row.child(left_col);
 
         if let Some(actions) = self.actions {
             content_row = content_row.child(

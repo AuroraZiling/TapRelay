@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use nsh_base::{ScrollbarLook, ScrollbarMode, ScrollbarMotion, ScrollbarTheme, button};
-use nsh_core::{AccessibilityCurrent, prelude::*};
+use nsh_core::{AccessibilityCurrent, FadingEdge, prelude::*};
 
 use crate::{
     icons::{IconName, icon},
@@ -285,6 +285,16 @@ pub fn taprelay_scrollbar_theme(always_show: bool) -> ScrollbarTheme {
     theme
 }
 
+pub fn empty_state() -> View {
+    view()
+        .w_full()
+        .flex_grow(1.0)
+        .items_center()
+        .justify_center()
+        .text_center()
+        .gap(rems(0.5))
+}
+
 pub struct PageScroll {
     always_show_scrollbar: bool,
     padding: Length,
@@ -351,7 +361,7 @@ impl PageScroll {
 
 impl IntoElement for PageScroll {
     fn into_element(self) -> AnyElement {
-        let mut content = view().w_full().p(self.padding).gap(self.gap);
+        let mut content = view().w_full().flex_grow(1.0).p(self.padding).gap(self.gap);
         for child in self.children {
             content = content.child(child);
         }
@@ -359,6 +369,7 @@ impl IntoElement for PageScroll {
         let mut sc = scroll()
             .flex_1()
             .w_full()
+            .fading_edge_length(|| FadingEdge::both(px(12.0)))
             .scrollbar(taprelay_scrollbar_theme(self.always_show_scrollbar))
             .child(content);
 

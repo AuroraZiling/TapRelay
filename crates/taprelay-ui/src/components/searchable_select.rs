@@ -7,7 +7,7 @@ use crate::{
     components::IntoCollectionProp,
     icons::{IconName, chevron_down, icon},
     theme::{RADIUS_LG_PT, RADIUS_MD_PT, RADIUS_SM_PT, adaptive_color},
-    typography::{CONTROL_SMALL, DESCRIPTION_COMPACT, DESCRIPTION_SMALL},
+    typography::{CONTROL_LINE_HEIGHT, CONTROL_SMALL, DESCRIPTION_COMPACT, DESCRIPTION_SMALL},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -259,6 +259,7 @@ impl IntoElement for SearchableSelect {
                                 text(opt.label)
                                     .flex_1()
                                     .text_size(CONTROL_SMALL)
+                                    .line_height(CONTROL_LINE_HEIGHT)
                                     .text_color(adaptive_color(|p| p.foreground))
                                     .truncate(),
                             )
@@ -267,6 +268,7 @@ impl IntoElement for SearchableSelect {
                         None => text(move || placeholder_memo.get())
                             .flex_1()
                             .text_size(CONTROL_SMALL)
+                            .line_height(CONTROL_LINE_HEIGHT)
                             .text_color(adaptive_color(|p| p.muted_foreground))
                             .truncate()
                             .into_element(),
@@ -363,6 +365,7 @@ impl IntoElement for SearchableSelect {
                         text(entry.title.clone())
                             .flex_1()
                             .text_size(CONTROL_SMALL)
+                            .line_height(CONTROL_LINE_HEIGHT)
                             .text_color(adaptive_color(|p| p.popover_foreground))
                             .truncate(),
                     )

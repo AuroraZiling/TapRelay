@@ -3,13 +3,12 @@ use nsh_base::{input, tab, tabs};
 use nsh_core::{LiveRegion, geometry::Axis, prelude::*};
 use taprelay_ui::{
     ActionAlert, Button, Card, IconName, PageScroll, RADIUS_MD_PT, adaptive_color, empty_state,
-    icon,
+    icon, reactive_tooltip,
     typography::{
         BODY_SMALL, CONTROL_LINE_HEIGHT, CONTROL_SMALL, DESCRIPTION, DESCRIPTION_COMPACT,
     },
 };
 
-use super::reactive_tooltip;
 use crate::ui::context::{UiCommand, UiContext};
 
 pub fn render_group_editor(ctx: &UiContext) -> AnyElement {

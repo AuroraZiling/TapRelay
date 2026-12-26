@@ -277,7 +277,9 @@ pub fn styled_tooltip(content: impl Into<SharedString>) -> TooltipElement {
 }
 
 pub fn reactive_tooltip(content: impl IntoReactive<SharedString>) -> TooltipElement {
+    // Keep the label's measured width: stretching to the rounded popup can wrap its last glyph.
     tooltip()
+        .flex_row()
         .px(rems(0.5))
         .py(rems(0.25))
         .rounded(px(RADIUS_SM_PT))
@@ -287,7 +289,10 @@ pub fn reactive_tooltip(content: impl IntoReactive<SharedString>) -> TooltipElem
         .shadow_md()
         .child(
             text(content)
+                .max_w(rems(20.0))
+                .whitespace_normal()
                 .text_size(DESCRIPTION_COMPACT)
+                .line_height(CONTROL_LINE_HEIGHT)
                 .text_color(adaptive_color(|p| p.popover_foreground)),
         )
 }

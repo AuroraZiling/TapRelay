@@ -4,11 +4,10 @@ pub mod editor;
 pub use dialog::group_delete_dialog_modal;
 
 use crate::presenter::presentation::ForegroundAppGroupRow;
-use nsh_base::{TooltipElement, tooltip};
 use nsh_core::prelude::*;
 use taprelay_ui::{
-    ActionAlert, Button, Card, IconName, PageScroll, RADIUS_SM_PT, adaptive_color, empty_state,
-    icon,
+    ActionAlert, Button, Card, IconName, PageScroll, adaptive_color, empty_state, icon,
+    reactive_tooltip,
     typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_COMPACT, DESCRIPTION_SMALL},
 };
 
@@ -269,20 +268,4 @@ fn render_group_rows(ctx: &UiContext, groups_memo: Memo<Vec<ForegroundAppGroupRo
         .gap(px(0.0))
         .with_style(|v| v.px(rems(0.875)))
         .child(rows)
-}
-
-pub(super) fn reactive_tooltip(content: impl IntoReactive<SharedString>) -> TooltipElement {
-    tooltip()
-        .px(rems(0.5))
-        .py(rems(0.25))
-        .rounded(px(RADIUS_SM_PT))
-        .bg(adaptive_color(|p| p.popover))
-        .border_1()
-        .border_color(adaptive_color(|p| p.border))
-        .shadow_md()
-        .child(
-            text(content)
-                .text_size(DESCRIPTION_COMPACT)
-                .text_color(adaptive_color(|p| p.popover_foreground)),
-        )
 }

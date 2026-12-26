@@ -5,11 +5,10 @@ pub use dialog::mapping_leave_dialog_modal;
 
 use crate::presenter::presentation::MappingRow;
 use taprelay_ui::{
-    ActionAlert, Button, Card, IconName, PageScroll, RADIUS_SM_PT, adaptive_color, empty_state,
-    icon, keycaps,
-    nsh_base::{TooltipElement, tooltip},
+    ActionAlert, Button, Card, IconName, PageScroll, adaptive_color, empty_state, icon, keycaps,
     nsh_core::prelude::*,
-    typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_COMPACT, DESCRIPTION_SMALL},
+    reactive_tooltip,
+    typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_SMALL},
 };
 
 use crate::ui::{
@@ -295,22 +294,6 @@ fn key_flow(inputs: impl IntoElement, output: impl IntoElement) -> View {
                 .color(adaptive_color(|p| p.muted_foreground)),
         )
         .child(view().flex_1().min_w(px(0.0)).child(output))
-}
-
-fn reactive_tooltip(content: impl IntoReactive<SharedString>) -> TooltipElement {
-    tooltip()
-        .px(rems(0.5))
-        .py(rems(0.25))
-        .rounded(px(RADIUS_SM_PT))
-        .bg(adaptive_color(|p| p.popover))
-        .border_1()
-        .border_color(adaptive_color(|p| p.border))
-        .shadow_md()
-        .child(
-            text(content)
-                .text_size(DESCRIPTION_COMPACT)
-                .text_color(adaptive_color(|p| p.popover_foreground)),
-        )
 }
 
 fn caption(label: impl IntoReactive<SharedString>) -> Text {

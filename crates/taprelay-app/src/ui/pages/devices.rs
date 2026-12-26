@@ -4,7 +4,7 @@ use crate::{
 };
 use nsh_core::prelude::*;
 use taprelay_ui::{
-    Button, Card, IconName, PageScroll, adaptive_color, empty_state, icon,
+    Button, Card, IconName, PageScroll, adaptive_color, empty_state, icon, reactive_tooltip,
     typography::{BODY_SMALL, DESCRIPTION_SMALL},
 };
 
@@ -111,7 +111,7 @@ fn render_device(ctx: &UiContext, row: ReadSignal<DeviceRow>, id: String) -> Vie
                 .gap(rems(0.25))
                 .child(
                     text(name)
-                        .tooltip(super::groups::reactive_tooltip(name))
+                        .tooltip(reactive_tooltip(name))
                         .text_size(BODY_SMALL)
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(adaptive_color(|p| p.foreground))

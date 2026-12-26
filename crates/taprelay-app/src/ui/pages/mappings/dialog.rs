@@ -54,14 +54,12 @@ pub fn mapping_leave_dialog_modal(ctx: &UiContext) -> ModalCard {
         .child(save_btn);
 
     let ctx_title = ctx.clone();
-    let ctx_desc = ctx.clone();
     let ctx_esc = ctx.clone();
 
     ModalCard::new()
         .test_id("mapping-leave-dialog")
         .width(rems(28.0))
-        .title(move || SharedString::from(ctx_title.tr("common.save_changes")))
-        .description(move || SharedString::from(ctx_desc.tr("mappings.unsaved_help")))
+        .title(move || SharedString::from(ctx_title.tr("mappings.save_changes")))
         .close_on_escape(move || !saving.get())
         .close_on_backdrop_press(false)
         .on_cancel(move || {

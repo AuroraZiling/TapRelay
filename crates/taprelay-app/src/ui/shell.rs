@@ -4,7 +4,7 @@ use taprelay_ui::{
     Button, IconName, RADIUS_MD_PT, RADIUS_XL_PT, SegmentOption, SegmentedControl, TooltipGroup,
     adaptive_color, app_icon, icon, shell_nav_active_bg, shell_nav_hover_bg, shell_surface,
     taprelay_scrollbar_theme,
-    typography::{BODY, CONTROL_LINE_HEIGHT, CONTROL_SMALL, DESCRIPTION, TITLE, TITLE_COMPACT},
+    typography::{BODY, CONTROL_LINE_HEIGHT, CONTROL_SMALL, TITLE, TITLE_COMPACT},
 };
 
 use super::{
@@ -640,11 +640,6 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
                 _ => {}
             }
 
-            let description_key = match current.page {
-                4 if !current.groups_editor => Some("groups.help"),
-                _ => None,
-            };
-
             let mut header = view()
                 .test_id("page-header")
                 .w_full()
@@ -657,13 +652,6 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
                     &ctx,
                     Some("page-description"),
                 ));
-            } else if let Some(desc_key) = description_key {
-                header = header.child(
-                    text(ctx.tr(desc_key))
-                        .test_id("page-description")
-                        .text_size(DESCRIPTION)
-                        .text_color(adaptive_color(|p| p.muted_foreground)),
-                );
             }
 
             header.into_element()

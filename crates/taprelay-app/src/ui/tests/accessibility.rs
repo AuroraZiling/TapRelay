@@ -437,7 +437,7 @@ fn discard_dialog_has_a_name_traps_focus_and_returns_to_the_trigger() {
         dialog_a11y.name,
         session
             .handle
-            .read(|controller, _| controller.tr("common.save_changes"))
+            .read(|controller, _| controller.tr("mappings.save_changes"))
     );
 
     let allowed = ["dialog-cancel", "dialog-discard", "dialog-save"];

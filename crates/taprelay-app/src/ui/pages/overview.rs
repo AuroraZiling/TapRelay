@@ -323,15 +323,7 @@ fn shortcuts(ctx: &UiContext) -> AnyElement {
             .text_size(taprelay_ui::typography::BODY)
             .font_weight(FontWeight::SEMIBOLD);
         if is_empty {
-            let hint = ctx_header.clone();
-            empty_state()
-                .child(heading)
-                .child(
-                    text(move || hint.tr("overview.empty_hint"))
-                        .text_size(DESCRIPTION_SMALL)
-                        .text_color(adaptive_color(|p| p.muted_foreground)),
-                )
-                .child(button)
+            empty_state().child(heading).child(button)
         } else {
             view()
                 .w_full()

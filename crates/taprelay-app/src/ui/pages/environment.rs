@@ -26,29 +26,18 @@ pub fn render_environment(ctx: &UiContext) -> AnyElement {
         computed(move || ui.with(|u| u.busy || u.problem_busy || !u.problem_retry_allowed));
 
     let ctx_heading = ctx.clone();
-    let ctx_desc = ctx.clone();
-    let header_block = view()
-        .w_full()
-        .gap(rems(0.25))
-        .child(
-            text(move || {
-                ctx_heading.tr(if is_fatal.get() {
-                    "startup.error"
-                } else {
-                    "startup.preparing"
-                })
-            })
-            .role(AccessibilityRole::Header)
-            .accessibility_level(1u32)
-            .text_size(TITLE)
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(adaptive_color(|p| p.foreground)),
-        )
-        .child(
-            text(move || ctx_desc.tr("startup.description"))
-                .text_size(DESCRIPTION)
-                .text_color(adaptive_color(|p| p.muted_foreground)),
-        );
+    let heading = text(move || {
+        ctx_heading.tr(if is_fatal.get() {
+            "startup.error"
+        } else {
+            "startup.preparing"
+        })
+    })
+    .role(AccessibilityRole::Header)
+    .accessibility_level(1u32)
+    .text_size(TITLE)
+    .font_weight(FontWeight::SEMIBOLD)
+    .text_color(adaptive_color(|p| p.foreground));
 
     let ctx_rows = ctx.clone();
     let checks_panel = Card::new()
@@ -145,7 +134,7 @@ pub fn render_environment(ctx: &UiContext) -> AnyElement {
                 .w_full()
                 .pr(rems(0.75))
                 .gap(rems(1.375))
-                .child(header_block)
+                .child(heading)
                 .child(checks_panel)
                 .child(problem_block),
         );

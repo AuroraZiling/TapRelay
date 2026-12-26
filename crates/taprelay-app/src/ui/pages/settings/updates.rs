@@ -12,7 +12,7 @@ use taprelay_ui::{
     typography::{BODY_SMALL, DESCRIPTION},
 };
 
-use super::{setting_row, setting_switch, setting_text};
+use super::{setting_row, setting_toggle_row};
 use crate::ui::context::{UiCommand, UiContext};
 
 pub(super) fn render_update_settings(ctx: &UiContext) -> AnyElement {
@@ -59,17 +59,14 @@ pub(super) fn render_update_settings(ctx: &UiContext) -> AnyElement {
                     ctx_check_cmd.dispatch(UiCommand::App(Action::CheckUpdates, String::new()));
                 }),
         ))
-        .child(setting_row(
+        .child(setting_toggle_row(
+            ctx,
             "auto-check-updates",
-            setting_text(ctx, "updates.auto_check", "updates.frequency"),
-            view().flex_shrink_0().child(setting_switch(
-                ctx,
-                "auto-check-updates",
-                "updates.auto_check",
-                move || ui.with(|u| u.auto_check_updates),
-                auto_check_disabled,
-                Action::SetAutoCheckUpdates,
-            )),
+            "updates.auto_check",
+            None,
+            move || ui.with(|u| u.auto_check_updates),
+            auto_check_disabled,
+            Action::SetAutoCheckUpdates,
         ))
         .into_element()
 }

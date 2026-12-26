@@ -181,25 +181,21 @@ fn render_passthrough_section(ctx: &UiContext) -> AnyElement {
                 ctx,
                 "overlay",
                 "settings.passthrough_overlay",
-                "settings.passthrough_overlay_hint",
+                None,
                 move || ui.with(|u| u.passthrough_overlay),
                 false,
                 Action::SetPassthroughOverlay,
             ),
             setting_row(
                 "rate-options",
-                setting_text(
-                    ctx,
-                    "settings.passthrough.mouse.report.rate",
-                    "settings.passthrough.mouse.report.rate.hint",
-                ),
+                setting_label(ctx, "settings.passthrough.mouse.report.rate"),
                 render_report_rate_select(ctx),
             ),
             setting_toggle_row(
                 ctx,
                 "reverse-scroll",
                 "settings.passthrough.reverse.scroll",
-                "settings.passthrough.reverse.scroll.hint",
+                None,
                 move || ui.with(|u| u.passthrough_reverse_scroll),
                 false,
                 Action::SetPassthroughReverseScroll,
@@ -357,7 +353,7 @@ fn render_startup_section(ctx: &UiContext) -> AnyElement {
                 ctx,
                 "start-hidden",
                 "settings.hidden",
-                "settings.hidden.hint",
+                None,
                 move || ui.with(|u| u.start_hidden),
                 false,
                 Action::SetStartHidden,
@@ -366,7 +362,7 @@ fn render_startup_section(ctx: &UiContext) -> AnyElement {
                 ctx,
                 "auto-listen",
                 "settings.auto.listen",
-                "settings.auto.listen.hint",
+                None,
                 move || ui.with(|u| u.auto_listen),
                 false,
                 Action::SetAutoListen,
@@ -375,7 +371,7 @@ fn render_startup_section(ctx: &UiContext) -> AnyElement {
                 ctx,
                 "close-to-tray",
                 "settings.close.tray",
-                "settings.close.hint",
+                None,
                 move || ui.with(|u| u.close_to_tray),
                 false,
                 Action::SetCloseToTray,
@@ -465,7 +461,7 @@ fn render_windows_permissions(ctx: &UiContext) -> AnyElement {
                 ctx,
                 "always-admin",
                 "settings.always.admin",
-                "settings.always.admin.hint",
+                Some("settings.always.admin.hint"),
                 move || ui.with(|u| u.always_admin),
                 false,
                 Action::SetAlwaysAdmin,
@@ -696,7 +692,7 @@ fn render_notifications_section(ctx: &UiContext) -> AnyElement {
                 ctx,
                 "wait-warning",
                 "settings.connection.wait.warning",
-                "settings.connection.wait.warning.hint",
+                Some("settings.connection.wait.warning.hint"),
                 move || ui.with(|u| u.connection_wait_warning),
                 false,
                 Action::SetConnectionWaitWarning,
@@ -1005,11 +1001,7 @@ fn setting_label(ctx: &UiContext, label_key: &'static str) -> View {
     )
 }
 
-pub(super) fn setting_text(
-    ctx: &UiContext,
-    label_key: &'static str,
-    hint_key: &'static str,
-) -> View {
+fn setting_text(ctx: &UiContext, label_key: &'static str, hint_key: &'static str) -> View {
     let ctx_hint = ctx.clone();
     setting_label(ctx, label_key).child(
         text(move || SharedString::from(ctx_hint.tr(hint_key)))
@@ -1047,14 +1039,17 @@ fn setting_toggle_row<M1, M2>(
     ctx: &UiContext,
     id: &'static str,
     label_key: &'static str,
-    hint_key: &'static str,
+    hint_key: Option<&'static str>,
     checked: impl nsh_core::element::IntoProp<bool, M1>,
     disabled: impl nsh_core::element::IntoProp<bool, M2>,
     action: Action,
 ) -> AnyElement {
     setting_row(
         id,
-        setting_text(ctx, label_key, hint_key),
+        match hint_key {
+            Some(key) => setting_text(ctx, label_key, key),
+            None => setting_label(ctx, label_key),
+        },
         view().flex_shrink_0().child(setting_switch(
             ctx, id, label_key, checked, disabled, action,
         )),

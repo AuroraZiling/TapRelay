@@ -8,7 +8,7 @@ use taprelay_ui::{
     current_palette, icon, keycaps,
     nsh_base::{MenuPresentation, checkbox, input, menu, menu_item},
     nsh_core::prelude::*,
-    typography::{BODY_SMALL, CONTROL, CONTROL_LINE_HEIGHT, CONTROL_SMALL, DESCRIPTION},
+    typography::{BODY_SMALL, CONTROL, CONTROL_LINE_HEIGHT, CONTROL_SMALL},
 };
 
 use crate::ui::{
@@ -708,16 +708,6 @@ fn render_right_column(
         .child(output_control)
         .child(modifiers);
 
-    let show_manual_help = computed(move || entry_mode.get() == 1);
-    let ctx_help = ctx.clone();
-    let manual_help = when(show_manual_help, move || {
-        let ctx_inner = ctx_help.clone();
-        text(move || SharedString::from(ctx_inner.tr("mappings.manual_output_help")))
-            .test_id("mapping-output-help")
-            .text_size(DESCRIPTION)
-            .text_color(adaptive_color(|p| p.muted_foreground))
-    });
-
     let ctx_title = ctx.clone();
     view()
         .test_id("mapping-output-column")
@@ -729,7 +719,6 @@ fn render_right_column(
         }))
         .child(modes_row)
         .child(controls_row)
-        .child(manual_help)
         .into_element()
 }
 

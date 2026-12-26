@@ -2,6 +2,7 @@ pub mod alert;
 pub mod button;
 pub mod capture_button;
 pub mod card;
+pub mod fields;
 pub mod layout;
 pub mod modal;
 pub mod preferences;
@@ -22,6 +23,7 @@ pub use self::{
     button::{Button, ButtonSize, ButtonVariant, TooltipGroup, reactive_tooltip, styled_tooltip},
     capture_button::{CaptureButton, keycaps},
     card::Card,
+    fields::{checkbox_row, text_field},
     layout::{
         BreadcrumbItem, Breadcrumbs, PageHeader, PageScroll, empty_state, taprelay_scrollbar_theme,
     },

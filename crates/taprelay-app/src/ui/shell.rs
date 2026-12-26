@@ -488,6 +488,22 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
 
             let last = crumbs.len() - 1;
             for (index, crumb) in crumbs.into_iter().enumerate() {
+                if current.page == 4 && current.groups_editor && index == 0 {
+                    let ctx_back = ctx.clone();
+                    heading_row = heading_row.child(
+                        Button::link()
+                            .test_id("group-breadcrumb")
+                            .accessibility_label(crumb.clone())
+                            .disabled(groups_saving)
+                            .text_color(adaptive_color(|p| p.muted_foreground))
+                            .with_style(|b| b.px(px(0.0)))
+                            .child(text(crumb).text_size(BODY))
+                            .on_press(move || {
+                                ctx_back.dispatch(UiCommand::Group("cancel", String::new()))
+                            }),
+                    );
+                    continue;
+                }
                 if index > 0 {
                     heading_row = heading_row.child(
                         icon(IconName::ChevronRight)
@@ -595,47 +611,32 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
                 3 => {
                     heading_row = heading_row.child(pages::settings::render_settings_actions(&ctx))
                 }
-                4 => {
-                    if current.groups_editor {
-                        let ctx_cancel = ctx.clone();
-                        let back_label = SharedString::from(ctx.tr("common.back"));
-                        heading_row = heading_row.child(
-                            Button::secondary()
-                                .test_id("group-cancel")
-                                .label(back_label.clone())
-                                .accessibility_label(back_label)
-                                .disabled(groups_saving)
-                                .on_press(move || {
-                                    ctx_cancel.dispatch(UiCommand::Group("cancel", String::new()))
-                                }),
-                        );
-                    } else {
-                        let create_ref = element_ref();
-                        ctx.register_element("group-create", create_ref);
-                        let ctx_create = ctx.clone();
-                        let ctx_focus = ctx.clone();
-                        let new_label = SharedString::from(ctx.tr("common.new"));
-                        heading_row = heading_row.child(
-                            Button::primary()
-                                .test_id("group-create")
-                                .element_ref(&create_ref)
-                                .icon(IconName::Plus)
-                                .icon_scale(0.875)
-                                .label(new_label.clone())
-                                .accessibility_label(new_label)
-                                .disabled(groups_busy)
-                                .with_style(move |b| {
-                                    b.on_layout(move |_: &Bounds<Points>| {
-                                        if ctx_focus.take_pending_focus("group-create") {
-                                            create_ref.focus();
-                                        }
-                                    })
+                4 if !current.groups_editor => {
+                    let create_ref = element_ref();
+                    ctx.register_element("group-create", create_ref);
+                    let ctx_create = ctx.clone();
+                    let ctx_focus = ctx.clone();
+                    let new_label = SharedString::from(ctx.tr("common.new"));
+                    heading_row = heading_row.child(
+                        Button::primary()
+                            .test_id("group-create")
+                            .element_ref(&create_ref)
+                            .icon(IconName::Plus)
+                            .icon_scale(0.875)
+                            .label(new_label.clone())
+                            .accessibility_label(new_label)
+                            .disabled(groups_busy)
+                            .with_style(move |b| {
+                                b.on_layout(move |_: &Bounds<Points>| {
+                                    if ctx_focus.take_pending_focus("group-create") {
+                                        create_ref.focus();
+                                    }
                                 })
-                                .on_press(move || {
-                                    ctx_create.dispatch(UiCommand::Group("create", String::new()))
-                                }),
-                        );
-                    }
+                            })
+                            .on_press(move || {
+                                ctx_create.dispatch(UiCommand::Group("create", String::new()))
+                            }),
+                    );
                 }
                 _ => {}
             }

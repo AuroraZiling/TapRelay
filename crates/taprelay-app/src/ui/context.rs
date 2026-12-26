@@ -709,6 +709,13 @@ impl UiContext {
         icons.name(path).map(str::to_owned)
     }
 
+    pub fn foreground_app_path(&self, id: &str) -> String {
+        let _revision = self.icon_revision.get();
+        let state = self.inner.borrow();
+        let icons = state.controller.foreground_app_icons.borrow();
+        icons.display_path(id).to_owned()
+    }
+
     pub fn foreground_app_missing(&self, path: &str) -> bool {
         let _revision = self.icon_revision.get();
         let state = self.inner.borrow();

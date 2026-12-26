@@ -177,21 +177,12 @@ impl Controller {
                 self.delete_group(ui, &ui.groups.selected_id.clone())?;
             }
             "running" => {
-                let draft = self
-                    .group_draft
-                    .as_ref()
-                    .context(self.tr(keys::GROUPS_INVALID))?;
-                let foreground_apps =
-                    self.running_app_paths()?
-                        .into_iter()
-                        .filter(|path| {
-                            !draft.group.foreground_apps.iter().any(|other| {
-                                executable_identity(other) == executable_identity(path)
-                            })
-                        })
-                        .map(foreground_app_row)
-                        .collect::<Vec<_>>();
-                ui.groups.running = foreground_apps;
+                anyhow::ensure!(self.group_draft.is_some(), self.tr(keys::GROUPS_INVALID));
+                ui.groups.running = self
+                    .running_app_paths()?
+                    .into_iter()
+                    .map(foreground_app_row)
+                    .collect();
                 ui.groups.choosing_running = true;
             }
             "show-selected" => ui.groups.choosing_running = false,
@@ -202,31 +193,22 @@ impl Controller {
                     self.tr(keys::GROUPS_INVALID)
                 );
                 let error = self.tr(keys::GROUPS_INVALID);
-                self.group_draft.as_mut().context(error)?.add(path.clone());
+                self.group_draft.as_mut().context(error)?.add(path);
                 self.sync_group_draft(ui);
-                // Keep choosing open to support adding several running applications.
                 if command == "picked" {
                     ui.groups.choosing_running = false;
                     ui.groups.form_error.clear();
                 }
-                let remaining = ui
-                    .groups
-                    .running
-                    .clone()
-                    .iter()
-                    .filter(|app| executable_identity(&app.path) != executable_identity(&path))
-                    .cloned()
-                    .collect::<Vec<_>>();
-                ui.groups.running = remaining;
             }
             "remove" => {
                 let error = self.tr(keys::GROUPS_INVALID);
+                let identity = executable_identity(value);
                 self.group_draft
                     .as_mut()
                     .context(error)?
                     .group
                     .foreground_apps
-                    .retain(|path| path != value);
+                    .retain(|path| executable_identity(path) != identity);
                 self.sync_group_draft(ui);
             }
             _ => bail!("Unknown application group command"),
@@ -272,20 +254,8 @@ impl Controller {
         }
         self.last_running_apps_revision.set(revision);
         let paths = self.seed_running_apps(self.desktop.cached_running_apps());
-        if ui.groups.choosing_running
-            && let Some(draft) = &self.group_draft
-        {
-            ui.groups.running = paths
-                .into_iter()
-                .filter(|path| {
-                    !draft
-                        .group
-                        .foreground_apps
-                        .iter()
-                        .any(|other| executable_identity(other) == executable_identity(path))
-                })
-                .map(foreground_app_row)
-                .collect();
+        if ui.groups.choosing_running && self.group_draft.is_some() {
+            ui.groups.running = paths.into_iter().map(foreground_app_row).collect();
         }
     }
 
@@ -496,6 +466,31 @@ mod tests {
     }
 
     #[test]
+    fn selection_and_refresh_keep_running_apps_in_place_across_equivalent_paths() {
+        let (mut app, _dir) = controller(ready());
+        let mut ui = Presentation::default();
+        let Shell::Headless { running_apps, .. } = &mut app.desktop else {
+            unreachable!()
+        };
+        let path = r"C:\Apps\Editor.exe";
+        let alias = "c:/apps/EDITOR.exe";
+        running_apps.extend([path.to_owned(), r"C:\Apps\Player.exe".to_owned()]);
+        app.group_command(&mut ui, "create", "").unwrap();
+        let running = ui.groups.running.clone();
+        assert_eq!(running.len(), 2);
+
+        app.group_command(&mut ui, "add", alias).unwrap();
+        app.group_command(&mut ui, "add", path).unwrap();
+        assert_eq!(ui.groups.foreground_apps.len(), 1);
+        assert_eq!(ui.groups.running, running);
+        app.group_command(&mut ui, "running", "").unwrap();
+        assert_eq!(ui.groups.running, running);
+        app.group_command(&mut ui, "remove", path).unwrap();
+        assert!(ui.groups.foreground_apps.is_empty());
+        assert_eq!(ui.groups.running, running);
+    }
+
+    #[test]
     fn async_desktop_proxy_running_apps_refresh_merges_into_open_picker_on_sync() {
         let (mut app, _dir) = controller(ready());
         let dispatcher: MainThreadDispatcher = Arc::new(|_job| {});
@@ -543,7 +538,8 @@ mod tests {
             },
         ]);
         app.sync(&mut ui);
-        assert_eq!(ui.groups.running.len(), 1);
-        assert_eq!(ui.groups.running[0].path, fresh);
+        assert_eq!(ui.groups.running.len(), 2);
+        assert_eq!(ui.groups.running[0].path, existing);
+        assert_eq!(ui.groups.running[1].path, fresh);
     }
 }

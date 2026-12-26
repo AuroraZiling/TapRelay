@@ -263,6 +263,17 @@ impl IconCache {
             .and_then(|entry| entry.name.as_deref())
     }
 
+    pub fn display_path<'a>(&'a self, id: &'a str) -> &'a str {
+        if let Some(bundle) = id.strip_prefix("bundle:") {
+            return self
+                .images
+                .peek(id)
+                .and_then(|entry| entry.source.as_deref()?.to_str())
+                .unwrap_or(bundle);
+        }
+        id.strip_prefix("mac-path:").unwrap_or(id)
+    }
+
     pub fn missing(&self, path: &str) -> bool {
         self.images
             .peek(&executable_identity(path))
@@ -621,6 +632,7 @@ mod tests {
         loading.recv_timeout(Duration::from_secs(3)).unwrap();
         cache.seed(app("New", "/New.app"));
         assert_eq!(cache.name(id), Some("New"));
+        assert_eq!(cache.display_path(id), "/New.app");
         cache.request(id);
         release.send(()).unwrap();
         loading.recv_timeout(Duration::from_secs(3)).unwrap();

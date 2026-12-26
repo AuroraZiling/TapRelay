@@ -1,14 +1,14 @@
 use std::path::PathBuf;
 
 use crate::{config::Config, presenter::controller::Shell};
-use nsh_core::{Command, NodeId};
+use nsh_core::{Checked, Command, NodeId};
 use taprelay_core::{
     foreground_app::ForegroundAppGroup,
     function::{FunctionId, Shortcut},
     mapping::{CustomMapping, MappingOutput},
 };
 
-use super::support::{TestSession, open, open_with_config};
+use super::support::{TestSession, attach_focus_tracker, focused_node, open, open_with_config};
 use crate::ui::context::UiCommand;
 
 fn node_id_by_test_id(session: &TestSession, test_id: &str) -> Option<NodeId> {
@@ -447,25 +447,44 @@ fn invalid_group_name_stays_in_editor_and_save_persists() {
     );
 }
 
-#[test]
-fn creates_selects_removes_and_deletes_an_application_group_through_controls() {
-    let running_path = if cfg!(target_os = "macos") {
-        "/Applications/Editor.app"
-    } else {
-        r"C:\Apps\Editor.exe"
-    };
+const PICKER_APPS: [&str; 2] = if cfg!(target_os = "macos") {
+    [
+        "mac-path:/Applications/Editor",
+        "mac-path:/Applications/Browser",
+    ]
+} else {
+    [r"C:\Apps\Editor.exe", r"C:\Apps\Browser.exe"]
+};
 
-    let mut session = open();
+fn open_groups_with_running_apps(config: Config, apps: [&'static str; 2]) -> TestSession {
+    let mut session = open_with_config(900.0, 500.0, config, None);
     session.settle();
     session.handle.update(false, move |controller, _| {
         let Shell::Headless { running_apps, .. } = &mut controller.desktop else {
             unreachable!()
         };
-        running_apps.push(running_path.into());
+        running_apps.extend(apps.map(str::to_owned));
     });
-
     session.app.press("id:0-2").unwrap();
     session.settle();
+    session
+}
+
+fn app_checked(session: &TestSession, selector: &str) -> Checked {
+    session
+        .app
+        .screen()
+        .accessibility(Some(selector))
+        .unwrap()
+        .unwrap()
+        .checked
+        .expect("each app must expose its selection state")
+}
+
+#[test]
+fn creates_selects_removes_and_deletes_an_application_group_through_controls() {
+    let [editor, browser] = PICKER_APPS;
+    let mut session = open_groups_with_running_apps(Config::default(), PICKER_APPS);
     session.app.press("id:group-create").unwrap();
     session.app.clear("id:group-name").unwrap();
     session
@@ -473,16 +492,23 @@ fn creates_selects_removes_and_deletes_an_application_group_through_controls() {
         .type_text("id:group-name", "Editors 中文")
         .unwrap();
 
-    let app_row_selector = format!("id:group-app-{running_path}");
-    session.app.press(&app_row_selector).unwrap();
-    assert!(!session.app.screen().matches(&app_row_selector).unwrap());
-    let running_empty = session.handle.with(|ctx| ctx.tr("groups.running_empty"));
-    assert!(session.app.screen().shows(&running_empty));
+    let editor_row = format!("id:group-app-{editor}");
+    let browser_row = format!("id:group-app-{browser}");
+    session.app.press(&editor_row).unwrap();
+    session.app.press(&browser_row).unwrap();
+    assert_eq!(app_checked(&session, &editor_row), Checked::True);
+    assert_eq!(app_checked(&session, &browser_row), Checked::True);
+    let count = session
+        .handle
+        .with(|ctx| ctx.tr_count("groups.selection_count", 2));
+    assert!(session.app.screen().shows(&count));
+    session.app.press(&browser_row).unwrap();
+    assert_eq!(app_checked(&session, &browser_row), Checked::False);
+    assert_eq!(app_checked(&session, &editor_row), Checked::True);
 
     session.app.press("id:group-tab-selected").unwrap();
-    assert!(!session.app.screen().matches("id:group-apps-empty").unwrap());
-    assert!(session.app.screen().matches(&app_row_selector).unwrap());
-    session.app.press(&app_row_selector).unwrap();
+    assert!(!session.app.screen().matches(&browser_row).unwrap());
+    session.app.press(&editor_row).unwrap();
     let selected_empty = session.handle.with(|ctx| ctx.tr("groups.no_apps"));
     assert!(session.app.screen().shows(&selected_empty));
     assert!(
@@ -492,14 +518,16 @@ fn creates_selects_removes_and_deletes_an_application_group_through_controls() {
     );
 
     session.app.press("id:group-tab-running").unwrap();
-    session.app.press(&app_row_selector).unwrap();
+    assert_eq!(app_checked(&session, &editor_row), Checked::False);
+    session.app.press(&editor_row).unwrap();
+    session.app.press(&browser_row).unwrap();
     session.app.press("id:group-save").unwrap();
     session.settle();
 
     let saved = Config::load(&session.path().join("config.json")).unwrap();
     let (id, group) = saved.foreground_app_rules.groups.iter().next().unwrap();
     assert_eq!(group.name, "Editors 中文");
-    assert_eq!(group.foreground_apps, [running_path]);
+    assert_eq!(group.foreground_apps, PICKER_APPS);
 
     let delete_selector = format!("id:group-delete-{id}");
     session.app.press(&delete_selector).unwrap();
@@ -510,6 +538,108 @@ fn creates_selects_removes_and_deletes_an_application_group_through_controls() {
     assert!(session.app.screen().matches("id:groups-empty").unwrap());
     let saved = Config::load(&session.path().join("config.json")).unwrap();
     assert!(saved.foreground_app_rules.groups.is_empty());
+}
+
+#[test]
+fn group_search_filters_by_name_and_filename_and_breadcrumb_discards_edits() {
+    let [editor, browser] = PICKER_APPS;
+    let mut config = Config::default();
+    config.foreground_app_rules.groups.insert(
+        "work".into(),
+        ForegroundAppGroup {
+            name: "Work".into(),
+            foreground_apps: vec![editor.into()],
+        },
+    );
+    let mut session = open_groups_with_running_apps(config, PICKER_APPS);
+    session.app.press("id:group-edit-work").unwrap();
+    let editor_row = format!("id:group-app-{editor}");
+    let browser_row = format!("id:group-app-{browser}");
+    assert_eq!(app_checked(&session, &editor_row), Checked::True);
+    assert!(!session.app.screen().matches(&browser_row).unwrap());
+    session.app.type_text("id:group-search", "browser").unwrap();
+    assert!(session.app.screen().matches("id:group-apps-empty").unwrap());
+
+    session.app.press("id:group-tab-running").unwrap();
+    assert_eq!(app_checked(&session, &editor_row), Checked::True);
+    session.handle.update(false, move |controller, ui| {
+        controller
+            .foreground_app_icons
+            .borrow_mut()
+            .insert_for_test(browser, Some("Orbit"), None);
+        ui.groups.icon_revision = ui.groups.icon_revision.wrapping_add(1);
+    });
+    session.app.type_text("id:group-search", "oRBiT").unwrap();
+    assert!(!session.app.screen().matches(&editor_row).unwrap());
+    session.app.press(&browser_row).unwrap();
+    session.app.press("id:group-tab-selected").unwrap();
+    assert_eq!(app_checked(&session, &editor_row), Checked::True);
+    assert_eq!(app_checked(&session, &browser_row), Checked::True);
+    session.app.type_text("id:group-search", "BROWS").unwrap();
+    assert!(!session.app.screen().matches(&editor_row).unwrap());
+    assert_eq!(app_checked(&session, &browser_row), Checked::True);
+    session.app.press("id:group-search-clear").unwrap();
+    assert_eq!(app_checked(&session, &editor_row), Checked::True);
+    session.app.press(&browser_row).unwrap();
+    session
+        .app
+        .type_text("id:group-search", "unrelated")
+        .unwrap();
+    session
+        .handle
+        .dispatch(UiCommand::Group("picked", browser.to_owned()));
+    session.settle();
+    assert_eq!(app_checked(&session, &browser_row), Checked::True);
+
+    session.app.press("id:group-breadcrumb").unwrap();
+    session.settle();
+    session.app.press("id:group-edit-work").unwrap();
+    assert_eq!(app_checked(&session, &editor_row), Checked::True);
+    assert!(!session.app.screen().matches(&browser_row).unwrap());
+}
+
+#[test]
+fn group_picker_distinguishes_same_files_and_keeps_keyboard_focus_on_toggle() {
+    let paths = if cfg!(target_os = "macos") {
+        [
+            "mac-path:/Apps/Alpha/bin/Editor",
+            "mac-path:/Apps/Beta/bin/Editor",
+        ]
+    } else {
+        [
+            r"C:\Apps\Alpha\bin\Editor.exe",
+            r"C:\Apps\Beta\bin\Editor.exe",
+        ]
+    };
+    let mut session = open_groups_with_running_apps(Config::default(), paths);
+    session
+        .app
+        .set_environment("reduceMotion", |env| env.reduce_motion = true)
+        .unwrap();
+    let tracker = attach_focus_tracker(&mut session);
+    session.app.press("id:group-create").unwrap();
+    let first = format!("id:group-app-{}", paths[0]);
+    let target = session.app.screen().press_target(&first).unwrap().unwrap();
+    for _ in 0..12 {
+        session.app.press_key("tab").unwrap();
+        if focused_node(&session, &tracker) == Some(target) {
+            break;
+        }
+    }
+    assert_eq!(focused_node(&session, &tracker), Some(target));
+    session.app.press_key("space").unwrap();
+    assert_eq!(app_checked(&session, &first), Checked::True);
+    assert_eq!(focused_node(&session, &tracker), Some(target));
+    session.app.press_key("space").unwrap();
+    assert_eq!(app_checked(&session, &first), Checked::False);
+
+    for id in paths {
+        let (_, detail) = id.split_once("Apps").unwrap();
+        assert!(session.app.screen().shows(&detail[1..]));
+    }
+    session.app.hover(&first).unwrap();
+    let path = paths[0].trim_start_matches("mac-path:");
+    session.app.wait_for(&format!("text:{path}")).unwrap();
 }
 
 #[test]

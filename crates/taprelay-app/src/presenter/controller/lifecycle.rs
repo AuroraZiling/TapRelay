@@ -73,14 +73,35 @@ impl UpdateExit {
 }
 
 impl Controller {
+    pub(super) fn check_desktop_init_failure(&mut self, ui: &mut Presentation) -> bool {
+        if self.desktop_fatal.is_some() {
+            return true;
+        }
+        let desktop::DesktopInitState::Failed(error) = self.desktop.init_state() else {
+            return false;
+        };
+        tracing::error!(%error, "Desktop tray integration failed; exiting");
+        self.desktop_fatal = Some(error.clone());
+        self.fatal = Some(error);
+        self.startup_pending = false;
+        self.mapping_draft = None;
+        self.mapping_navigation = None;
+        ui.mapping.leave_open = false;
+        let _ = self.runtime.shutdown();
+        self.exit = Some(ExitIntent::Quit);
+        true
+    }
+
     pub fn tick(&mut self, ui: &mut Presentation) {
         if self.shutdown {
             return;
         }
+        self.check_desktop_init_failure(ui);
         if !self.hidden {
             self.latest_geometry = Some(ui.geometry.clone());
         }
         let now = Instant::now();
+        self.poll_pending_opens();
         if self.exit.is_none() && self.fatal.is_none() {
             self.poll_updates(now);
         }
@@ -231,6 +252,9 @@ impl Controller {
                 if self.runtime.config.options.start_hidden
                     && self.runtime.config.wizard.dismissed =>
             {
+                if self.desktop.init_state() == desktop::DesktopInitState::Pending {
+                    return Ok(());
+                }
                 self.startup_pending = false;
                 Ok(())
             }
@@ -404,6 +428,8 @@ impl Controller {
         self.desktop.shutdown_blocking(Duration::from_millis(150));
         drop(self.log_guard.take());
         drop(self.instance_lock.take());
+        #[cfg(test)]
+        drop(self.test_instance_guard.take());
     }
 
     pub fn shutdown_fast(&mut self) {
@@ -420,6 +446,8 @@ impl Controller {
         self.desktop.shutdown();
         drop(self.log_guard.take());
         drop(self.instance_lock.take());
+        #[cfg(test)]
+        drop(self.test_instance_guard.take());
     }
 }
 

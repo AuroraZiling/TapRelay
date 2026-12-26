@@ -21,6 +21,10 @@ impl Controller {
 
     pub fn action(&mut self, ui: &mut Presentation, name: Action, value: &str) -> Result<()> {
         self.runtime.poll();
+        if self.check_desktop_init_failure(ui) {
+            self.sync(ui);
+            return Ok(());
+        }
         if self.exit.is_some() && !matches!(name, Action::Show) {
             return Ok(());
         }
@@ -74,7 +78,10 @@ impl Controller {
             }
             Action::CheckUpdates => self.updates.check(true, Instant::now()),
             Action::LoadUpdateNotes => self.updates.load_notes(),
-            Action::UpdateReleaseNotes => self.updates.open_release_notes(&self.desktop)?,
+            Action::UpdateReleaseNotes => {
+                let outcome = self.updates.open_release_notes(&self.desktop);
+                self.track_open(outcome)?;
+            }
             Action::AcceptUpdate => self.accept_update()?,
             Action::SkipUpdate | Action::RemindUpdateLater => {
                 if let Some(tag) = self.updates.dismiss()
@@ -94,7 +101,9 @@ impl Controller {
                 if self.runtime.config.options.close_to_tray && self.fatal.is_none() {
                     self.cancel_capture()?;
                     self.save_geometry(ui);
-                    if !self.runtime.config.options.close_hint_seen {
+                    if !self.runtime.config.options.close_hint_seen
+                        && self.desktop.init_state() == desktop::DesktopInitState::Ready
+                    {
                         self.desktop
                             .notify("TapRelay", &self.tr(keys::TRAY_CLOSE_HINT));
                         self.runtime.config.options.close_hint_seen = true;
@@ -140,33 +149,60 @@ impl Controller {
                 self.stage_since = Instant::now();
                 self.last_error.clear();
             }
-            Action::BluetoothSettings => self.desktop.bluetooth_settings()?,
-            Action::NotificationSettings => self.desktop.notification_settings()?,
-            Action::LoginSettings => self.desktop.login_settings()?,
-            Action::InputMonitoringSettings | Action::BluetoothPermissions => {
-                self.desktop
-                    .open_settings(if name == Action::InputMonitoringSettings {
-                        desktop::SettingsTarget::InputMonitoring
-                    } else {
-                        desktop::SettingsTarget::BluetoothPermission
-                    })?;
+            Action::BluetoothSettings => {
+                let outcome = self.desktop.bluetooth_settings();
+                self.track_open(outcome)?;
             }
-            Action::Repository => self
-                .desktop
-                .open_url("https://github.com/AuroraZiling/TapRelay")?,
-            Action::Homepage => self.desktop.open_url("https://taprelay.ziling.moe")?,
-            Action::License => self
-                .desktop
-                .open_url("https://github.com/AuroraZiling/TapRelay/blob/main/LICENSE")?,
-            Action::ThirdPartyNotices => self.desktop.open_url(
-                "https://github.com/AuroraZiling/TapRelay/blob/main/THIRD_PARTY_NOTICES.md",
-            )?,
-            Action::AppFolder => self
-                .desktop
-                .open_url(&crate::installation::app_directory()?.to_string_lossy())?,
-            Action::LogsFolder => self
-                .desktop
-                .open_url(&crate::logging::log_directory(&self.path)?.to_string_lossy())?,
+            Action::NotificationSettings => {
+                let outcome = self.desktop.notification_settings();
+                self.track_open(outcome)?;
+            }
+            Action::LoginSettings => {
+                let outcome = self.desktop.login_settings();
+                self.track_open(outcome)?;
+            }
+            Action::InputMonitoringSettings | Action::BluetoothPermissions => {
+                let outcome =
+                    self.desktop
+                        .open_settings(if name == Action::InputMonitoringSettings {
+                            desktop::SettingsTarget::InputMonitoring
+                        } else {
+                            desktop::SettingsTarget::BluetoothPermission
+                        });
+                self.track_open(outcome)?;
+            }
+            Action::Repository => {
+                let outcome = self
+                    .desktop
+                    .open_url("https://github.com/AuroraZiling/TapRelay");
+                self.track_open(outcome)?;
+            }
+            Action::Homepage => {
+                let outcome = self.desktop.open_url("https://taprelay.ziling.moe");
+                self.track_open(outcome)?;
+            }
+            Action::License => {
+                let outcome = self
+                    .desktop
+                    .open_url("https://github.com/AuroraZiling/TapRelay/blob/main/LICENSE");
+                self.track_open(outcome)?;
+            }
+            Action::ThirdPartyNotices => {
+                let outcome = self.desktop.open_url(
+                    "https://github.com/AuroraZiling/TapRelay/blob/main/THIRD_PARTY_NOTICES.md",
+                );
+                self.track_open(outcome)?;
+            }
+            Action::AppFolder => {
+                let path = crate::installation::app_directory()?;
+                let outcome = self.desktop.open_url(&path.to_string_lossy());
+                self.track_open(outcome)?;
+            }
+            Action::LogsFolder => {
+                let path = crate::logging::log_directory(&self.path)?;
+                let outcome = self.desktop.open_url(&path.to_string_lossy());
+                self.track_open(outcome)?;
+            }
             Action::Device | Action::PairDevice => {
                 if let Some(target) = self
                     .runtime
@@ -283,8 +319,10 @@ impl Controller {
                 }
                 #[cfg(target_os = "macos")]
                 {
-                    self.desktop
-                        .open_settings(desktop::SettingsTarget::Accessibility)?;
+                    let outcome = self
+                        .desktop
+                        .open_settings(desktop::SettingsTarget::Accessibility);
+                    self.track_open(outcome)?;
                 }
             }
         }

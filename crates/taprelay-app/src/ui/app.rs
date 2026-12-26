@@ -238,8 +238,11 @@ impl Component for App {
                 match pre.into_controller(Shell::Proxy(proxy)) {
                     Ok(controller) => (controller, geometry, false, None),
                     Err(error) => {
-                        desktop::show_error(&format!("{error:#}"));
-                        quit();
+                        let message = format!("{error:#}");
+                        spawn(async move {
+                            let _ = run_on_main_thread(move || desktop::show_error(&message)).await;
+                            quit();
+                        });
                         return view().into_element();
                     }
                 }

@@ -37,6 +37,20 @@ impl Shell {
         matches!(self, Self::Headless { .. })
     }
 
+    pub fn init_state(&self) -> desktop::DesktopInitState {
+        match self {
+            Self::Native(_) | Self::Headless { .. } => desktop::DesktopInitState::Ready,
+            Self::Proxy(proxy) => proxy.init_state(),
+        }
+    }
+
+    pub fn error_reporter(&self) -> Option<desktop::ErrorReporter> {
+        match self {
+            Self::Proxy(proxy) => Some(proxy.error_reporter()),
+            Self::Native(_) | Self::Headless { .. } => None,
+        }
+    }
+
     pub fn poll_system(&self) {
         if let Self::Proxy(proxy) = self {
             proxy.poll_system();
@@ -67,19 +81,21 @@ impl Shell {
         }
     }
 
-    pub fn open_settings(&self, target: desktop::SettingsTarget) -> Result<()> {
+    pub fn open_settings(&self, target: desktop::SettingsTarget) -> desktop::OpenOutcome {
         match self {
-            Self::Native(_) => desktop::open_settings(target),
+            Self::Native(_) => desktop::OpenOutcome::Completed(desktop::open_settings(target)),
             Self::Proxy(proxy) => proxy.open_settings(target),
-            Self::Headless { .. } => Ok(()),
+            Self::Headless { .. } => desktop::OpenOutcome::Completed(Ok(())),
         }
     }
 
-    pub fn open_url(&self, target: &str) -> Result<()> {
+    pub fn open_url(&self, target: &str) -> desktop::OpenOutcome {
         match self {
-            Self::Native(_) => Ok(desktop::open(target)?),
+            Self::Native(_) => {
+                desktop::OpenOutcome::Completed(desktop::open(target).map_err(Into::into))
+            }
             Self::Proxy(proxy) => proxy.open_url(target),
-            Self::Headless { .. } => Ok(()),
+            Self::Headless { .. } => desktop::OpenOutcome::Completed(Ok(())),
         }
     }
 
@@ -106,16 +122,18 @@ impl Shell {
         }
     }
 
-    pub fn notification_settings(&mut self) -> Result<()> {
+    pub fn notification_settings(&mut self) -> desktop::OpenOutcome {
         match self {
-            Self::Native(_) => desktop::open_settings(desktop::SettingsTarget::Notifications),
+            Self::Native(_) => desktop::OpenOutcome::Completed(desktop::open_settings(
+                desktop::SettingsTarget::Notifications,
+            )),
             Self::Proxy(proxy) => proxy.open_settings(desktop::SettingsTarget::Notifications),
             Self::Headless {
                 notification_settings_opened,
                 ..
             } => {
                 *notification_settings_opened = true;
-                Ok(())
+                desktop::OpenOutcome::Completed(Ok(()))
             }
         }
     }
@@ -151,16 +169,18 @@ impl Shell {
         }
     }
 
-    pub fn login_settings(&mut self) -> Result<()> {
+    pub fn login_settings(&mut self) -> desktop::OpenOutcome {
         match self {
-            Self::Native(_) => desktop::open_settings(desktop::SettingsTarget::LoginItems),
+            Self::Native(_) => desktop::OpenOutcome::Completed(desktop::open_settings(
+                desktop::SettingsTarget::LoginItems,
+            )),
             Self::Proxy(proxy) => proxy.open_settings(desktop::SettingsTarget::LoginItems),
             Self::Headless {
                 login_settings_opened,
                 ..
             } => {
                 *login_settings_opened = true;
-                Ok(())
+                desktop::OpenOutcome::Completed(Ok(()))
             }
         }
     }
@@ -235,16 +255,18 @@ impl Shell {
         }
     }
 
-    pub fn bluetooth_settings(&mut self) -> Result<()> {
+    pub fn bluetooth_settings(&mut self) -> desktop::OpenOutcome {
         match self {
-            Self::Native(_) => desktop::open_settings(desktop::SettingsTarget::Bluetooth),
+            Self::Native(_) => desktop::OpenOutcome::Completed(desktop::open_settings(
+                desktop::SettingsTarget::Bluetooth,
+            )),
             Self::Proxy(proxy) => proxy.open_settings(desktop::SettingsTarget::Bluetooth),
             Self::Headless {
                 bluetooth_settings_opened,
                 ..
             } => {
                 *bluetooth_settings_opened = true;
-                Ok(())
+                desktop::OpenOutcome::Completed(Ok(()))
             }
         }
     }

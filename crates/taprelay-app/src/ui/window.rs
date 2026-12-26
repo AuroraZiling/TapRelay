@@ -135,11 +135,21 @@ pub(crate) fn execute_window_command(
 }
 
 pub(crate) fn shutdown_and_quit(ctx: &UiContext) {
-    if !ctx.begin_shutdown() {
+    let Some(shutdown) = ctx.begin_shutdown() else {
         return;
-    }
+    };
     spawn(async move {
-        let _ = run_on_main_thread(crate::platform::desktop::cleanup_ui_thread).await;
+        let _ = run_on_main_thread(move || {
+            crate::platform::desktop::cleanup_ui_thread();
+            if let Some((message, reporter)) = shutdown.fatal_error {
+                if let Some(report) = reporter {
+                    report(&message);
+                } else {
+                    crate::platform::desktop::show_error(&message);
+                }
+            }
+        })
+        .await;
         quit();
     });
 }

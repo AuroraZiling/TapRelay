@@ -184,6 +184,21 @@ impl Overlay {
 }
 
 pub type MainThreadDispatcher = Arc<dyn Fn(Box<dyn FnOnce() + Send>) + Send + Sync>;
+pub type ErrorReporter = Arc<dyn Fn(&str) + Send + Sync>;
+type UrlOpener = Arc<dyn Fn(&str) -> Result<()> + Send + Sync>;
+type SettingsOpener = Arc<dyn Fn(SettingsTarget) -> Result<()> + Send + Sync>;
+
+pub enum OpenOutcome {
+    Completed(Result<()>),
+    Pending(std::sync::mpsc::Receiver<Result<()>>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DesktopInitState {
+    Pending,
+    Ready,
+    Failed(String),
+}
 
 struct UiThreadHost {
     desktop: Option<Desktop>,
@@ -230,6 +245,7 @@ struct DesktopSnapshot {
     refresh_queued: AtomicBool,
     closed: AtomicBool,
     ui_cleaned: AtomicBool,
+    init_state: Mutex<DesktopInitState>,
 }
 
 impl DesktopSnapshot {
@@ -257,6 +273,9 @@ impl DesktopSnapshot {
 struct DesktopProxyInner {
     id: u64,
     dispatcher: MainThreadDispatcher,
+    error_reporter: ErrorReporter,
+    url_opener: UrlOpener,
+    settings_opener: SettingsOpener,
     snapshot: Arc<DesktopSnapshot>,
 }
 
@@ -314,6 +333,52 @@ pub struct DesktopProxy {
 
 impl DesktopProxy {
     pub fn new(dispatcher: MainThreadDispatcher, initial_labels: [String; 4]) -> Self {
+        Self::new_with_initializer(
+            dispatcher,
+            move || Desktop::new(initial_labels).map(Some),
+            Arc::new(show_error),
+            Arc::new(|target| Ok(open(target)?)),
+            Arc::new(open_settings),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_for_test(
+        dispatcher: MainThreadDispatcher,
+        init: impl FnOnce() -> Result<()> + Send + 'static,
+        error_reporter: ErrorReporter,
+    ) -> Self {
+        Self::new_with_initializer(
+            dispatcher,
+            move || init().map(|()| None),
+            error_reporter,
+            Arc::new(|_| Ok(())),
+            Arc::new(|_| Ok(())),
+        )
+    }
+
+    #[cfg(test)]
+    pub(crate) fn new_with_openers_for_test(
+        dispatcher: MainThreadDispatcher,
+        url_opener: impl Fn(&str) -> Result<()> + Send + Sync + 'static,
+        settings_opener: impl Fn(SettingsTarget) -> Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        Self::new_with_initializer(
+            dispatcher,
+            || Ok(None),
+            Arc::new(|_| {}),
+            Arc::new(url_opener),
+            Arc::new(settings_opener),
+        )
+    }
+
+    fn new_with_initializer(
+        dispatcher: MainThreadDispatcher,
+        init: impl FnOnce() -> Result<Option<Desktop>> + Send + 'static,
+        error_reporter: ErrorReporter,
+        url_opener: UrlOpener,
+        settings_opener: SettingsOpener,
+    ) -> Self {
         let id = NEXT_PROXY_ID.fetch_add(1, Ordering::Relaxed);
         #[cfg(windows)]
         let initial_foreground = foreground_is_ours();
@@ -342,6 +407,7 @@ impl DesktopProxy {
             refresh_queued: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             ui_cleaned: AtomicBool::new(false),
+            init_state: Mutex::new(DesktopInitState::Pending),
         });
         let init_snapshot = snapshot.clone();
         (dispatcher)(Box::new(move || {
@@ -349,11 +415,23 @@ impl DesktopProxy {
                 init_snapshot.ui_cleaned.store(true, Ordering::Release);
                 return;
             }
-            let mut desktop = match Desktop::new(initial_labels) {
-                Ok(desktop) => Some(desktop),
+            let mut desktop = match init() {
+                Ok(desktop) => {
+                    *init_snapshot
+                        .init_state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = DesktopInitState::Ready;
+                    desktop
+                }
                 Err(error) => {
+                    let message = format!("{error:#}");
                     tracing::error!(%error, "Failed to initialize desktop tray integration");
-                    None
+                    *init_snapshot
+                        .init_state
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner()) = DesktopInitState::Failed(message);
+                    init_snapshot.ui_cleaned.store(true, Ordering::Release);
+                    return;
                 }
             };
             if let Some(tray) = desktop.as_mut()
@@ -388,9 +466,25 @@ impl DesktopProxy {
             inner: Arc::new(DesktopProxyInner {
                 id,
                 dispatcher,
+                error_reporter,
+                url_opener,
+                settings_opener,
                 snapshot,
             }),
         }
+    }
+
+    pub fn init_state(&self) -> DesktopInitState {
+        self.inner
+            .snapshot
+            .init_state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn error_reporter(&self) -> ErrorReporter {
+        self.inner.error_reporter.clone()
     }
 
     pub fn dispatch(&self, task: impl FnOnce() + Send + 'static) {
@@ -660,23 +754,31 @@ impl DesktopProxy {
         Ok(status == LoginStatus::Enabled)
     }
 
-    pub fn open_settings(&self, target: SettingsTarget) -> Result<()> {
+    pub fn open_settings(&self, target: SettingsTarget) -> OpenOutcome {
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let opener = self.inner.settings_opener.clone();
         self.dispatch(move || {
-            if let Err(error) = open_settings(target) {
+            let result = opener(target);
+            if let Err(error) = &result {
                 tracing::warn!(%error, ?target, "Failed to open system settings");
             }
+            let _ = tx.send(result);
         });
-        Ok(())
+        OpenOutcome::Pending(rx)
     }
 
-    pub fn open_url(&self, target: &str) -> Result<()> {
+    pub fn open_url(&self, target: &str) -> OpenOutcome {
         let target = target.to_owned();
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let opener = self.inner.url_opener.clone();
         self.dispatch(move || {
-            if let Err(error) = open(&target) {
+            let result = opener(&target);
+            if let Err(error) = &result {
                 tracing::warn!(%error, "Failed to open target");
             }
+            let _ = tx.send(result);
         });
-        Ok(())
+        OpenOutcome::Pending(rx)
     }
 
     pub fn overlay_update(

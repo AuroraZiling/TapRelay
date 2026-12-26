@@ -42,18 +42,26 @@ enum Intent {
     Confirmed,
 }
 
+struct PendingPortableOpen {
+    offer_id: u64,
+    tag: String,
+    result: Receiver<Result<()>>,
+}
+
 pub(super) struct Updates {
     next_check: Instant,
     check: Option<Receiver<Result<Check>>>,
     intent: Intent,
     status: UpdateStatus,
     target: Option<Target>,
+    offer_id: u64,
     dialog: bool,
     notes: Option<Arc<Notes>>,
     requested_notes: bool,
     notes_task: Option<Receiver<Option<Notes>>>,
     download: Option<Receiver<Result<PreparedUpdate>>>,
     progress: Option<Receiver<i16>>,
+    portable_opens: Vec<PendingPortableOpen>,
     offline: Option<Offline>,
 }
 
@@ -71,12 +79,14 @@ impl Updates {
             intent: Intent::Automatic,
             status: UpdateStatus::Idle,
             target: None,
+            offer_id: 0,
             dialog: false,
             notes: None,
             requested_notes: false,
             notes_task: None,
             download: None,
             progress: None,
+            portable_opens: Vec::new(),
             offline: matches!(desktop, Shell::Headless { .. }).then(Offline::default),
         }
     }
@@ -135,6 +145,7 @@ impl Updates {
                 Ok(Check::Current) => UpdateStatus::Current,
                 Ok(Check::Unsupported) => UpdateStatus::Unsupported,
                 Ok(Check::Available(target)) => {
+                    self.offer_id = self.offer_id.wrapping_add(1);
                     self.dialog =
                         self.intent != Intent::Automatic || skipped != Some(&target.tag());
                     self.target = Some(target);
@@ -167,25 +178,31 @@ impl Updates {
         if !self.dialog || self.status.committing() {
             return None;
         }
+        self.offer_id = self.offer_id.wrapping_add(1);
         self.dialog = false;
         Some(self.target.as_ref()?.tag())
     }
 
-    fn open_url(&mut self, desktop: &Shell, url: String) -> Result<()> {
-        if let Some(offline) = &mut self.offline {
+    fn open_url(&mut self, desktop: &Shell, url: String) -> crate::platform::desktop::OpenOutcome {
+        if desktop.is_headless()
+            && let Some(offline) = &mut self.offline
+        {
             offline.opened.push(url);
-            return Ok(());
+            return crate::platform::desktop::OpenOutcome::Completed(Ok(()));
         }
         desktop.open_url(&url)
     }
 
-    pub(super) fn open_release_notes(&mut self, desktop: &Shell) -> Result<()> {
+    pub(super) fn open_release_notes(
+        &mut self,
+        desktop: &Shell,
+    ) -> crate::platform::desktop::OpenOutcome {
         if self.dialog
             && let Some(target) = &self.target
         {
-            self.open_url(desktop, target.release_url())?;
+            return self.open_url(desktop, target.release_url());
         }
-        Ok(())
+        crate::platform::desktop::OpenOutcome::Completed(Ok(()))
     }
 
     pub(super) fn present(&self, ui: &mut Presentation) {
@@ -238,6 +255,41 @@ impl Controller {
         {
             state.status = UpdateStatus::Downloading(value.clamp(0, 100) as u8);
         }
+        let mut portable_errors = Vec::new();
+        let mut dismiss_current = false;
+        let current_offer_id = state.offer_id;
+        let current_tag = state
+            .dialog
+            .then(|| state.target.as_ref().map(Target::tag))
+            .flatten();
+        state
+            .portable_opens
+            .retain(|pending| match pending.result.try_recv() {
+                Ok(Ok(())) => {
+                    if pending.offer_id == current_offer_id
+                        && current_tag.as_deref() == Some(pending.tag.as_str())
+                    {
+                        dismiss_current = true;
+                    }
+                    false
+                }
+                Ok(Err(error)) => {
+                    portable_errors.push(error);
+                    false
+                }
+                Err(TryRecvError::Empty) => true,
+                Err(TryRecvError::Disconnected) => {
+                    portable_errors.push(anyhow!("External open task stopped unexpectedly"));
+                    false
+                }
+            });
+        if dismiss_current {
+            state.dismiss();
+        }
+        for error in portable_errors {
+            self.command_error(&error);
+        }
+        let state = &mut self.updates;
         if let Some(result) = finished(&mut state.download) {
             state.progress = None;
             match result.and_then(|result| result) {
@@ -260,8 +312,26 @@ impl Controller {
             return Ok(());
         };
         if let Some(url) = target.portable_url() {
-            state.open_url(&self.desktop, url)?;
-            state.dismiss();
+            if state
+                .portable_opens
+                .iter()
+                .any(|pending| pending.offer_id == state.offer_id)
+            {
+                return Ok(());
+            }
+            match state.open_url(&self.desktop, url) {
+                crate::platform::desktop::OpenOutcome::Completed(result) => {
+                    result?;
+                    state.dismiss();
+                }
+                crate::platform::desktop::OpenOutcome::Pending(result) => {
+                    state.portable_opens.push(PendingPortableOpen {
+                        offer_id: state.offer_id,
+                        tag: target.tag(),
+                        result,
+                    });
+                }
+            }
         } else {
             #[cfg(windows)]
             if self.status.elevated {

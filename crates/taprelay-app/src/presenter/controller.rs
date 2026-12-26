@@ -66,11 +66,15 @@ pub struct Controller {
     logs: Option<tracing_appender::non_blocking::ErrorCounter>,
     log_guard: Option<tracing_appender::non_blocking::WorkerGuard>,
     instance_lock: Option<crate::platform::InstanceLock>,
+    #[cfg(test)]
+    test_instance_guard: Option<Box<dyn std::any::Any + Send>>,
     latest_geometry: Option<Geometry>,
     pub desktop: Shell,
+    pending_opens: Vec<std::sync::mpsc::Receiver<Result<()>>>,
     pub save_pending: bool,
     status: administrator::Status,
     pub fatal: Option<String>,
+    desktop_fatal: Option<String>,
     pub passed: bool,
     recovering: bool,
     wait_warning: WaitWarning,
@@ -131,11 +135,15 @@ impl Controller {
             logs,
             log_guard: None,
             instance_lock: None,
+            #[cfg(test)]
+            test_instance_guard: None,
             latest_geometry: None,
             desktop,
+            pending_opens: Vec::new(),
             save_pending: false,
             status,
             fatal,
+            desktop_fatal: None,
             passed: false,
             recovering: false,
             wait_warning: WaitWarning::default(),
@@ -172,6 +180,44 @@ impl Controller {
     ) {
         self.log_guard = log_guard;
         self.instance_lock = instance_lock;
+    }
+
+    #[cfg(test)]
+    pub fn set_test_instance_guard(&mut self, guard: impl std::any::Any + Send + 'static) {
+        self.test_instance_guard = Some(Box::new(guard));
+    }
+
+    pub fn take_desktop_fatal_error(&mut self) -> Option<String> {
+        self.desktop_fatal.take()
+    }
+
+    pub(super) fn track_open(&mut self, outcome: desktop::OpenOutcome) -> Result<()> {
+        match outcome {
+            desktop::OpenOutcome::Completed(result) => result,
+            desktop::OpenOutcome::Pending(rx) => {
+                self.pending_opens.push(rx);
+                Ok(())
+            }
+        }
+    }
+
+    pub(super) fn poll_pending_opens(&mut self) {
+        let mut errors = Vec::new();
+        self.pending_opens.retain(|rx| match rx.try_recv() {
+            Ok(Ok(())) => false,
+            Ok(Err(error)) => {
+                errors.push(error);
+                false
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => true,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                errors.push(anyhow::anyhow!("External open task stopped unexpectedly"));
+                false
+            }
+        });
+        for error in errors {
+            self.command_error(&error);
+        }
     }
 
     pub fn set_geometry(&mut self, geometry: Geometry) {

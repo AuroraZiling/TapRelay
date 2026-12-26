@@ -133,6 +133,10 @@ struct UiState {
     quitting: bool,
 }
 
+pub(crate) struct ShutdownStart {
+    pub(crate) fatal_error: Option<(String, Option<desktop::ErrorReporter>)>,
+}
+
 struct SyncPlan {
     ui: Presentation,
     recording: bool,
@@ -360,13 +364,16 @@ impl UiContext {
         self.apply_sync(plan);
     }
 
-    pub(crate) fn begin_shutdown(&self) -> bool {
+    pub(crate) fn begin_shutdown(&self) -> Option<ShutdownStart> {
         let mut state = self.inner.borrow_mut();
         if state.quitting {
-            return false;
+            return None;
         }
         state.quitting = true;
         let controller = &mut state.controller;
+        let fatal_error = controller
+            .take_desktop_fatal_error()
+            .map(|message| (message, controller.desktop.error_reporter()));
         controller.overlay.hide_with_shell(&controller.desktop);
         if matches!(
             controller.desktop,
@@ -379,11 +386,14 @@ impl UiContext {
             old.shutdown();
         }
         controller.shutdown();
-        true
+        Some(ShutdownStart { fatal_error })
     }
 
     pub(crate) fn shutdown_fast(&self) {
         let mut state = self.inner.borrow_mut();
+        if state.quitting {
+            return;
+        }
         state.quitting = true;
         state.controller.shutdown_fast();
     }

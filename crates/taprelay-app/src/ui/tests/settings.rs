@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use crate::{
-    config::{Config, Options, Theme},
+    config::{Config, Language, Options, Theme},
     platform::desktop::Capabilities,
 };
 use nsh_core::{AccessibilityRole, Checked};
@@ -26,7 +26,7 @@ struct OptionsSnapshot {
     notifications: bool,
     connection_wait_warning: bool,
     theme: Theme,
-    language: crate::config::Language,
+    language: Language,
 }
 
 impl From<&Options> for OptionsSnapshot {
@@ -158,6 +158,7 @@ fn notification_authorization_is_separate_from_the_preference_and_can_recover() 
         Some(Checked::False)
     );
 
+    session.app.press("id:language").unwrap();
     session.app.press("id:language-2").unwrap();
     assert_eq!(
         session
@@ -298,10 +299,48 @@ fn login_approval_refreshes_from_the_os_and_pending_registration_can_be_cancelle
     let saved = Config::load(&session.path().join("config.json")).unwrap();
     assert!(!saved.options.autostart);
 
+    session.app.press("id:language").unwrap();
     session.app.press("id:language-2").unwrap();
     assert_eq!(
         session.app.screen().matches("id:autostart-status"),
         Ok(false)
+    );
+}
+
+#[test]
+fn section_shortcuts_focus_a_visible_control_without_changing_settings() {
+    let mut session = open_sized(900., 500.);
+    let focus = FocusObserver::install(&mut session.app);
+    session.settle();
+    session.app.press("id:nav-3").unwrap();
+    session.settle();
+    let before = session
+        .handle
+        .read(|controller, _| OptionsSnapshot::from(&controller.runtime.config.options));
+    let permission = session
+        .handle
+        .read(|_, ui| match (ui.capabilities.elevation, ui.elevated) {
+            (false, _) => "permission-open-accessibility",
+            (true, true) => "always-admin",
+            (true, false) => "settings-elevate",
+        });
+    for (jump, target) in [("jump-about", "homepage"), ("jump-permissions", permission)] {
+        session.app.press(&format!("id:{jump}")).unwrap();
+        session.settle();
+        assert!(focus.is_focused(&session.app, target));
+        let layout = session
+            .app
+            .screen()
+            .layout(&format!("id:{target}"))
+            .unwrap()
+            .unwrap();
+        assert!(!layout.hidden && !layout.clipped, "{target} is not visible");
+    }
+    assert_eq!(
+        before,
+        session
+            .handle
+            .read(|controller, _| OptionsSnapshot::from(&controller.runtime.config.options))
     );
 }
 
@@ -317,26 +356,13 @@ fn appearance_choices_remain_single_selected_and_keyboard_operable() {
 
     session.app.press("id:nav-3").unwrap();
     focus.tab_to(&mut session.app, "theme-1", 12);
-    session.app.press_key("left").unwrap();
-    assert!(focus.is_focused(&session.app, "theme-0"));
-    session.app.press_key("enter").unwrap();
-
-    for (group, choice, move_key, activate_key) in [
-        ("theme", 1usize, "right", "space"),
-        ("theme", 2usize, "right", "enter"),
-        ("language", 0usize, "left", "enter"),
-        ("language", 1usize, "right", "space"),
-        ("language", 2usize, "right", "enter"),
+    for (choice, move_key, activate_key) in [
+        (0, "left", "enter"),
+        (1, "right", "space"),
+        (2, "right", "enter"),
     ] {
-        if group == "language" && choice == 0 {
-            session.app.press_key("tab").unwrap();
-            assert!(
-                focus.is_focused(&session.app, "language-1"),
-                "Tab must enter the language toggle group at its active option"
-            );
-        }
         session.app.press_key(move_key).unwrap();
-        let target_id = format!("{group}-{choice}");
+        let target_id = format!("theme-{choice}");
         assert!(
             focus.is_focused(&session.app, &target_id),
             "Arrow navigation must focus {target_id}"
@@ -344,8 +370,8 @@ fn appearance_choices_remain_single_selected_and_keyboard_operable() {
 
         for _ in 0..2 {
             session.app.press_key(activate_key).unwrap();
-            for index in 0..3usize {
-                let selector = format!("id:{group}-{index}");
+            for index in 0..3 {
+                let selector = format!("id:theme-{index}");
                 let pressed = session
                     .app
                     .screen()
@@ -361,23 +387,59 @@ fn appearance_choices_remain_single_selected_and_keyboard_operable() {
                 assert_eq!(
                     pressed,
                     Some(expected),
-                    "{group} must keep exactly one selected option"
+                    "theme must keep exactly one selected option"
                 );
             }
-            let selected = session.handle.read(move |_, ui| {
-                if group == "theme" {
-                    ui.theme_choice
-                } else {
-                    ui.language_choice
-                }
-            });
-            assert_eq!(selected, choice as i32);
+            assert_eq!(session.handle.read(|_, ui| ui.theme_choice), choice);
         }
     }
 
-    let saved = Config::load(&session.path().join("config.json")).unwrap();
-    assert_eq!(saved.options.theme, Theme::Dark);
-    assert_eq!(saved.options.language.locale(), "zh-CN");
+    session.app.press_key("tab").unwrap();
+    let language = |app: &nsh_testing::Headless| {
+        app.screen()
+            .accessibility(Some("id:language-options >> role:combobox"))
+            .unwrap()
+            .unwrap()
+    };
+    for (move_key, close_key, choice, name) in [
+        ("down", "escape", 1, "en"),
+        ("up", "enter", 0, "system"),
+        ("down", "enter", 1, "en"),
+        ("down", "enter", 2, "zh-CN"),
+    ] {
+        session.app.press_key("enter").unwrap();
+        assert_eq!(language(&session.app).expanded, Some(true));
+        session.app.press_key(move_key).unwrap();
+        session.app.press_key(close_key).unwrap();
+        session.settle();
+
+        let combo = language(&session.app);
+        let label = session.handle.with(|ctx| ctx.tr("settings.language"));
+        assert_eq!(session.handle.read(|_, ui| ui.language_choice), choice);
+        let value = session
+            .handle
+            .read(move |_, ui| ui.language_options[choice as usize].label.clone());
+        assert_eq!(combo.expanded, Some(false));
+        assert_eq!(combo.label.as_deref(), Some(label.as_str()));
+        assert_eq!(combo.value.as_deref(), Some(value.as_str()));
+        let saved = Config::load(&session.path().join("config.json")).unwrap();
+        assert_eq!(saved.options.theme, Theme::Dark);
+        assert_eq!(saved.options.language, Language::from_name(name).unwrap());
+    }
+
+    for (index, key) in ["theme.system", "theme.light", "theme.dark"]
+        .into_iter()
+        .enumerate()
+    {
+        let label = session.handle.with(move |ctx| ctx.tr(key));
+        let option = session
+            .app
+            .screen()
+            .accessibility(Some(&format!("id:theme-{index}")))
+            .unwrap()
+            .unwrap();
+        assert_eq!(option.label.as_deref(), Some(label.as_str()));
+    }
 }
 
 #[test]
@@ -569,6 +631,7 @@ fn settings_controls_update_their_own_preferences_and_persist() {
         assert_eq!(saved.options.passthrough_mouse_report_rate, rate as u16);
     }
 
+    session.app.press("id:language").unwrap();
     session.app.press("id:language-2").unwrap();
     assert_eq!(session.handle.read(|_, ui| ui.locale), "zh-CN");
     assert_eq!(

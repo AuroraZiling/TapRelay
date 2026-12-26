@@ -82,6 +82,7 @@ fn manual_checks_work_when_auto_is_off_and_a_skipped_portable_release_can_be_req
     let saved = || Config::load(&config_path).unwrap().options;
     assert!(!saved().auto_check_updates);
 
+    session.app.press("id:language").unwrap();
     session.app.press("id:language-2").unwrap();
     session.handle.update(false, |controller, ui| {
         controller.offer_update_for_test(

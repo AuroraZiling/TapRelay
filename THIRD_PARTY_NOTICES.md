@@ -16,7 +16,8 @@ in this project, and components with special attribution requirements.
   `crates/taprelay-windows/src/overlay.rs` and `crates/taprelay-macos/src/overlay.rs` is drawn natively.
 - Modifications: `crates/taprelay-ui/assets/icons/*.svg` are copied from GPUI Kit Assets 0.11.0,
   with `fill="#000000"` changed to `fill="currentColor"` in the four `window-*.svg` caption icons
-  so they follow theme colors; the native overlays convert the original 24-unit SVG geometry to
+  and `fill="currentColor"` added to `github.svg` so these icons follow theme colors.
+  The native overlays convert the original 24-unit SVG geometry to
   native drawing commands.
 - License: ISC for Lucide; MIT for the Feather-derived icons.
 

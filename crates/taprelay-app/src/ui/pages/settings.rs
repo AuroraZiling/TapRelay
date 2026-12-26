@@ -4,32 +4,87 @@ use crate::{
     platform::desktop::{BluetoothPermission, NotificationPermission},
     presenter::action::Action,
 };
-use nsh_base::{
-    MenuPresentation, SelectEntry, SelectItem, SelectValue, SwitchElement, TooltipElement, select,
-    switch, tooltip,
-};
+use nsh_base::{SelectItem, SwitchElement};
 use nsh_core::{LineHeight, prelude::*};
 use taprelay_ui::{
-    Button, Card, IconName, PageScroll, RADIUS_LG_PT, RADIUS_MD_PT, RADIUS_SM_PT, SegmentOption,
-    SegmentedControl, Tag, TagTone, adaptive_color, app_icon, chevron_down, icon,
-    typography::{
-        BODY_SMALL, CONTROL_SMALL, DESCRIPTION, DESCRIPTION_COMPACT, DESCRIPTION_SMALL, TITLE_SMALL,
-    },
+    Button, IconName, PageScroll, RADIUS_XL_PT, SegmentOption, SegmentedControl, Tag, TagTone,
+    adaptive_color, app_icon, icon, preference_card, preference_group, preference_select,
+    preference_switch, reactive_tooltip,
+    typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_COMPACT, DESCRIPTION_SMALL, TITLE_SMALL},
 };
 
 use crate::ui::context::{UiCommand, UiContext};
 
+fn settings_target(ctx: &UiContext, id: &str) -> ElementRef {
+    let target = element_ref();
+    ctx.register_element(id, target);
+    target
+}
+
+pub(crate) fn render_settings_actions(ctx: &UiContext) -> AnyElement {
+    let permissions = ctx.clone();
+    let about = ctx.clone();
+    let wizard = ctx.clone();
+    let shortcut = |id: &'static str, key: &'static str| {
+        let ctx = ctx.clone();
+        let label = computed(move || SharedString::from(ctx.tr(key)));
+        Button::ghost()
+            .test_id(id)
+            .label(label)
+            .optional_accessibility_label(move || Some(label.get()))
+    };
+    view()
+        .flex_row()
+        .items_center()
+        .gap(rems(0.25))
+        .child(
+            shortcut("jump-permissions", "settings.app.permissions").on_press(move || {
+                let target = permissions.ui.with_untracked(|u| {
+                    match (u.capabilities.elevation, u.elevated) {
+                        (false, _) => "permission-open-accessibility",
+                        (true, false) => "settings-elevate",
+                        (true, true) => "always-admin",
+                    }
+                });
+                permissions.focus_element(target);
+                permissions.reveal_element("settings.app.permissions");
+            }),
+        )
+        .child(shortcut("jump-about", "settings.about").on_press(move || {
+            about.focus_element("homepage");
+            about.reveal_element("settings.about");
+        }))
+        .child(
+            shortcut("wizard", "settings.wizard")
+                .icon(IconName::WandSparkles)
+                .text_color(adaptive_color(|p| p.primary))
+                .on_press(move || wizard.dispatch(UiCommand::App(Action::Wizard, String::new()))),
+        )
+        .into_element()
+}
+
 pub fn render_settings(ctx: &UiContext) -> AnyElement {
+    let permissions = settings_target(ctx, "settings.app.permissions");
+    let about = settings_target(ctx, "settings.about");
+    // Include the gap in each jump target so its heading lands below the scroll fade.
+    let section = || view().w_full().pt(rems(1.25));
     let inner = view()
         .w_full()
         .pr(rems(0.75))
-        .gap(rems(1.75))
         .child(render_appearance_section(ctx))
-        .child(render_passthrough_section(ctx))
-        .child(render_startup_section(ctx))
-        .child(render_permissions_section(ctx))
-        .child(render_notifications_section(ctx))
-        .child(render_about_section(ctx));
+        .child(section().child(render_startup_section(ctx)))
+        .child(section().child(render_passthrough_section(ctx)))
+        .child(
+            section()
+                .element_ref(&permissions)
+                .child(render_permissions_section(ctx)),
+        )
+        .child(section().child(render_notifications_section(ctx)))
+        .child(
+            section()
+                .element_ref(&about)
+                .child(render_about_section(ctx)),
+        );
 
     PageScroll::new()
         .padding(px(0.0))
@@ -41,12 +96,7 @@ pub fn render_settings(ctx: &UiContext) -> AnyElement {
 
 fn render_appearance_section(ctx: &UiContext) -> AnyElement {
     let ui = ctx.ui;
-    let language_options_memo = computed(move || ui.with(|u| u.language_options.clone()));
-    let language_option_keys = computed(move || {
-        language_options_memo.with(|opts| opts.iter().map(|o| o.value.clone()).collect::<Vec<_>>())
-    });
     let theme_selected = computed(move || ui.with(|u| u.theme_choice));
-    let language_selected = computed(move || ui.with(|u| u.language_choice));
 
     let themes_control = {
         let ctx_sys = ctx.clone();
@@ -66,6 +116,7 @@ fn render_appearance_section(ctx: &UiContext) -> AnyElement {
                 .test_id("theme-2"),
         ];
         SegmentedControl::new(theme_selected, options)
+            .icons_only()
             .test_id("theme-options")
             .accessibility_label(move || SharedString::from(ctx_a11y.tr("settings.theme")))
             .on_change(move |choice: &i32| {
@@ -79,128 +130,82 @@ fn render_appearance_section(ctx: &UiContext) -> AnyElement {
             .into_element()
     };
 
-    let languages_control = {
-        let ctx = ctx.clone();
-        dynamic(move || {
-            let keys = language_option_keys.get();
-            let ctx = ctx.clone();
-            untracked(move || {
-                let options: Vec<SegmentOption<i32>> = if keys.is_empty() {
-                    let ctx_sys = ctx.clone();
-                    vec![
-                        SegmentOption::new(0, move || {
-                            SharedString::from(ctx_sys.tr("language.system"))
-                        })
-                        .icon(IconName::Globe)
-                        .test_id("language-0"),
-                        SegmentOption::new(1, "English")
-                            .icon(IconName::Languages)
-                            .test_id("language-1"),
-                        SegmentOption::new(2, "简体中文")
-                            .icon(IconName::Languages)
-                            .test_id("language-2"),
-                    ]
-                } else {
-                    keys.iter()
-                        .enumerate()
-                        .map(|(index, value)| {
-                            let icon = if value == "system" {
-                                IconName::Globe
-                            } else {
-                                IconName::Languages
-                            };
-                            SegmentOption::new(index as i32, move || {
-                                language_options_memo.with(|opts| {
-                                    SharedString::from(
-                                        opts.get(index)
-                                            .map(|o| o.label.clone())
-                                            .unwrap_or_default(),
-                                    )
-                                })
-                            })
-                            .icon(icon)
-                            .test_id(format!("language-{index}"))
-                        })
-                        .collect()
-                };
-                let ctx_a11y = ctx.clone();
-                let ctx_change = ctx.clone();
-                SegmentedControl::new(language_selected, options)
-                    .test_id("language-options")
-                    .accessibility_label(move || {
-                        SharedString::from(ctx_a11y.tr("settings.language"))
-                    })
-                    .on_change(move |choice: &i32| {
-                        let idx = (*choice).max(0) as usize;
-                        let value = ui.with_untracked(|u| {
-                            u.language_options
-                                .get(idx)
-                                .map(|o| o.value.clone())
-                                .unwrap_or_else(|| match idx {
-                                    1 => "en".to_owned(),
-                                    2 => "zh-CN".to_owned(),
-                                    _ => "system".to_owned(),
-                                })
-                        });
-                        ctx_change.dispatch(UiCommand::App(Action::Language, value));
-                    })
-                    .into_element()
-            })
+    let languages = computed(move || {
+        ui.with(|u| {
+            u.language_options
+                .iter()
+                .map(|o| SelectItem::new(o.value.clone(), o.label.clone()))
+                .collect::<Vec<_>>()
         })
-    };
+    });
+    let language = computed(move || {
+        ui.with(|u| {
+            SharedString::from(u.language_options[u.language_choice as usize].value.clone())
+        })
+    });
+    let languages_control = setting_select(
+        ctx,
+        "language",
+        "settings.language",
+        languages,
+        language,
+        Action::Language,
+    )
+    .test_id("language-options");
 
-    let ctx_title = ctx.clone();
-    Card::new()
-        .test_id("settings.appearance")
-        .title(move || SharedString::from(ctx_title.tr("settings.appearance")))
-        .child(setting_row(
-            "theme",
-            setting_text(ctx, "settings.theme", "settings.theme.hint"),
-            view().flex_shrink_0().child(themes_control),
-        ))
-        .child(setting_row(
-            "language",
-            setting_text(ctx, "settings.language", "settings.language.hint"),
-            view().flex_shrink_0().child(languages_control),
-        ))
-        .into_element()
+    settings_group(
+        ctx,
+        "settings.appearance",
+        [
+            setting_row(
+                "theme",
+                setting_label(ctx, "settings.theme"),
+                view().flex_shrink_0().child(themes_control),
+            ),
+            setting_row(
+                "language",
+                setting_label(ctx, "settings.language"),
+                languages_control,
+            ),
+        ],
+    )
 }
 
 fn render_passthrough_section(ctx: &UiContext) -> AnyElement {
     let ui = ctx.ui;
-    let ctx_title = ctx.clone();
-
-    Card::new()
-        .test_id("settings.passthrough")
-        .title(move || SharedString::from(ctx_title.tr("settings.passthrough")))
-        .child(setting_toggle_row(
-            ctx,
-            "overlay",
-            "settings.passthrough_overlay",
-            "settings.passthrough_overlay_hint",
-            move || ui.with(|u| u.passthrough_overlay),
-            false,
-            Action::SetPassthroughOverlay,
-        ))
-        .child(setting_row(
-            "rate-options",
-            setting_text(
+    settings_group(
+        ctx,
+        "settings.passthrough",
+        [
+            setting_toggle_row(
                 ctx,
-                "settings.passthrough.mouse.report.rate",
-                "settings.passthrough.mouse.report.rate.hint",
+                "overlay",
+                "settings.passthrough_overlay",
+                "settings.passthrough_overlay_hint",
+                move || ui.with(|u| u.passthrough_overlay),
+                false,
+                Action::SetPassthroughOverlay,
             ),
-            render_report_rate_select(ctx),
-        ))
-        .child(setting_toggle_row(
-            ctx,
-            "reverse-scroll",
-            "settings.passthrough.reverse.scroll",
-            "settings.passthrough.reverse.scroll.hint",
-            move || ui.with(|u| u.passthrough_reverse_scroll),
-            false,
-            Action::SetPassthroughReverseScroll,
-        ))
-        .into_element()
+            setting_row(
+                "rate-options",
+                setting_text(
+                    ctx,
+                    "settings.passthrough.mouse.report.rate",
+                    "settings.passthrough.mouse.report.rate.hint",
+                ),
+                render_report_rate_select(ctx),
+            ),
+            setting_toggle_row(
+                ctx,
+                "reverse-scroll",
+                "settings.passthrough.reverse.scroll",
+                "settings.passthrough.reverse.scroll.hint",
+                move || ui.with(|u| u.passthrough_reverse_scroll),
+                false,
+                Action::SetPassthroughReverseScroll,
+            ),
+        ],
+    )
 }
 
 fn render_report_rate_select(ctx: &UiContext) -> AnyElement {
@@ -229,126 +234,53 @@ fn render_report_rate_select(ctx: &UiContext) -> AnyElement {
         SharedString::from(ui.with(|u| u.passthrough_mouse_report_rate.to_string()))
     });
 
-    let selected_label = computed({
-        let ctx = ctx.clone();
-        move || {
-            let rate = ui.with(|u| u.passthrough_mouse_report_rate);
-            if rate == 0 {
-                SharedString::from(ctx.tr("common.auto"))
-            } else {
-                SharedString::from(format!("{rate} Hz"))
-            }
-        }
-    });
+    setting_select(
+        ctx,
+        "report-rate",
+        "settings.passthrough.mouse.report.rate",
+        items,
+        selected_value,
+        Action::SetPassthroughMouseReportRate,
+    )
+    .test_id("report-rate-group")
+    .into_element()
+}
 
-    let trigger = view()
-        .test_id("report-rate")
-        .w_full()
-        .h(rems(1.875))
-        .px(rems(0.625))
-        .gap(rems(0.375))
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .rounded(px(RADIUS_MD_PT))
-        .bg(adaptive_color(|p| p.group_box))
-        .border_1()
-        .border_color(adaptive_color(|p| p.border))
-        .cursor_pointer()
-        .select_none()
-        .transition_colors()
-        .duration(120.0)
-        .hover(|s| s.bg(adaptive_color(|p| p.secondary_hover)))
-        .focus_visible(|s| s.ring(px(2.0)).ring_color(adaptive_color(|p| p.ring)))
-        .child(
-            text(move || selected_label.get())
-                .flex_1()
-                .min_w(px(0.0))
-                .text_size(CONTROL_SMALL)
-                .text_color(adaptive_color(|p| p.foreground))
-                .truncate(),
-        )
-        .child(
-            chevron_down()
-                .xsmall()
-                .color(adaptive_color(|p| p.muted_foreground)),
-        );
-
-    let ctx_a11y = ctx.clone();
-    let ctx_group = ctx.clone();
+fn setting_select(
+    ctx: &UiContext,
+    id: &'static str,
+    label_key: &'static str,
+    items: Memo<Vec<SelectItem>>,
+    value: Memo<SharedString>,
+    action: Action,
+) -> View {
+    let ctx_label = ctx.clone();
+    let label = computed(move || SharedString::from(ctx_label.tr(label_key)));
     let ctx_change = ctx.clone();
-
-    let sel = select()
-        .presentation(MenuPresentation::Popover)
-        .cover(Some(false))
-        .offset(px(4.0))
-        .items(move || items.get())
-        .value(move || SelectValue::Controlled(Some(selected_value.get())))
-        .accessibility_label(move || {
-            Some(SharedString::from(
-                ctx_a11y.tr("settings.passthrough.mouse.report.rate"),
-            ))
-        })
-        .popup_style(|s| {
-            s.min_w(rems(8.0))
-                .p(rems(0.25))
-                .gap(px(2.0))
-                .rounded(px(RADIUS_LG_PT))
-                .bg(adaptive_color(|p| p.popover))
-                .border_1()
-                .border_color(adaptive_color(|p| p.border))
-                .shadow_lg()
-        })
-        .list_style(|s| s.gap(px(2.0)))
-        .item_class("px-2 py-1.5 rounded-sm focus:opacity-95")
-        .trigger(trigger)
-        .render_item(move |entry: &SelectEntry| {
-            let val = entry.value.clone();
-            let is_chosen = computed(move || selected_value.get() == val);
-            view()
-                .w_full()
-                .flex_row()
-                .items_center()
-                .gap(rems(0.5))
-                .px(rems(0.5))
-                .py(rems(0.375))
-                .rounded(px(RADIUS_SM_PT))
-                .hover(|s| s.bg(adaptive_color(|p| p.accent)))
-                .child(
-                    text(entry.title.clone())
-                        .flex_1()
-                        .text_size(CONTROL_SMALL)
-                        .text_color(adaptive_color(|p| p.popover_foreground))
-                        .truncate(),
-                )
-                .child(
-                    view()
-                        .size(rems(0.875))
-                        .items_center()
-                        .justify_center()
-                        .child(when(is_chosen, || {
-                            icon(IconName::Check)
-                                .small()
-                                .color(adaptive_color(|p| p.primary))
-                        })),
-                )
-        })
+    let control = preference_select(id, items, value)
+        .accessibility_label(move || Some(label.get()))
         .on_change(move |next: &Option<SharedString>| {
             if let Some(chosen) = next {
-                ctx_change.dispatch(UiCommand::App(
-                    Action::SetPassthroughMouseReportRate,
-                    chosen.to_string(),
-                ));
+                ctx_change.dispatch(UiCommand::App(action, chosen.to_string()));
             }
         });
 
     view()
-        .test_id("report-rate-group")
         .role(AccessibilityRole::Group)
-        .label(move || SharedString::from(ctx_group.tr("settings.passthrough.mouse.report.rate")))
-        .w(rems(8.0))
+        .label(label)
         .flex_shrink_0()
-        .child(sel)
+        .child(control)
+}
+
+fn settings_group(
+    ctx: &UiContext,
+    key: &'static str,
+    rows: impl IntoIterator<Item = AnyElement>,
+) -> AnyElement {
+    let ctx_title = ctx.clone();
+    preference_group(rows)
+        .test_id(key)
+        .title(move || SharedString::from(ctx_title.tr(key)))
         .into_element()
 }
 
@@ -373,46 +305,24 @@ fn render_startup_section(ctx: &UiContext) -> AnyElement {
     let has_autostart_status = computed(move || autostart_status_key.get().is_some());
     let has_login_approval = computed(move || ui.with(|u| u.capabilities.login_approval));
 
-    let ctx_lbl = ctx.clone();
-    let ctx_status_txt = ctx.clone();
-    let ctx_status_lbl = ctx.clone();
-    let ctx_hint = ctx.clone();
-
-    let autostart_text = view()
-        .gap(rems(0.25))
-        .child(
-            text(move || SharedString::from(ctx_lbl.tr("settings.autostart")))
-                .text_size(BODY_SMALL)
-                .text_color(adaptive_color(|p| p.foreground)),
+    let ctx_status = ctx.clone();
+    let status = computed(move || {
+        SharedString::from(
+            autostart_status_key
+                .get()
+                .map(|key| ctx_status.tr(key))
+                .unwrap_or_default(),
         )
-        .child(
-            when(has_autostart_status, move || {
-                let ctx_t = ctx_status_txt.clone();
-                let ctx_l = ctx_status_lbl.clone();
-                text(move || {
-                    let key = autostart_status_key
-                        .get()
-                        .unwrap_or("settings.autostart.hint");
-                    SharedString::from(ctx_t.tr(key))
-                })
+    });
+    let autostart_text =
+        setting_label(ctx, "settings.autostart").child(when(has_autostart_status, move || {
+            text(status)
                 .test_id("autostart-status")
                 .role(AccessibilityRole::Status)
-                .label(move || {
-                    let key = autostart_status_key
-                        .get()
-                        .unwrap_or("settings.autostart.hint");
-                    SharedString::from(ctx_l.tr(key))
-                })
+                .label(status)
                 .text_size(DESCRIPTION_SMALL)
                 .text_color(adaptive_color(|p| p.muted_foreground))
-            })
-            .otherwise(move || {
-                let ctx_h = ctx_hint.clone();
-                text(move || SharedString::from(ctx_h.tr("settings.autostart.hint")))
-                    .text_size(DESCRIPTION_SMALL)
-                    .text_color(adaptive_color(|p| p.muted_foreground))
-            }),
-        );
+        }));
 
     let ctx_login_btn = ctx.clone();
     let autostart_controls = view()
@@ -438,39 +348,40 @@ fn render_startup_section(ctx: &UiContext) -> AnyElement {
             )
         }));
 
-    let ctx_title = ctx.clone();
-    Card::new()
-        .test_id("settings.startup")
-        .title(move || SharedString::from(ctx_title.tr("settings.startup")))
-        .child(setting_row("autostart", autostart_text, autostart_controls))
-        .child(setting_toggle_row(
-            ctx,
-            "start-hidden",
-            "settings.hidden",
-            "settings.hidden.hint",
-            move || ui.with(|u| u.start_hidden),
-            false,
-            Action::SetStartHidden,
-        ))
-        .child(setting_toggle_row(
-            ctx,
-            "auto-listen",
-            "settings.auto.listen",
-            "settings.auto.listen.hint",
-            move || ui.with(|u| u.auto_listen),
-            false,
-            Action::SetAutoListen,
-        ))
-        .child(setting_toggle_row(
-            ctx,
-            "close-to-tray",
-            "settings.close.tray",
-            "settings.close.hint",
-            move || ui.with(|u| u.close_to_tray),
-            false,
-            Action::SetCloseToTray,
-        ))
-        .into_element()
+    settings_group(
+        ctx,
+        "settings.startup",
+        [
+            setting_row("autostart", autostart_text, autostart_controls),
+            setting_toggle_row(
+                ctx,
+                "start-hidden",
+                "settings.hidden",
+                "settings.hidden.hint",
+                move || ui.with(|u| u.start_hidden),
+                false,
+                Action::SetStartHidden,
+            ),
+            setting_toggle_row(
+                ctx,
+                "auto-listen",
+                "settings.auto.listen",
+                "settings.auto.listen.hint",
+                move || ui.with(|u| u.auto_listen),
+                false,
+                Action::SetAutoListen,
+            ),
+            setting_toggle_row(
+                ctx,
+                "close-to-tray",
+                "settings.close.tray",
+                "settings.close.hint",
+                move || ui.with(|u| u.close_to_tray),
+                false,
+                Action::SetCloseToTray,
+            ),
+        ],
+    )
 }
 
 fn render_permissions_section(ctx: &UiContext) -> AnyElement {
@@ -490,7 +401,6 @@ fn render_windows_permissions(ctx: &UiContext) -> AnyElement {
     let ui = ctx.ui;
     let is_elevated = computed(move || ui.with(|u| u.elevated));
 
-    let ctx_title = ctx.clone();
     let ctx_curr = ctx.clone();
     let ctx_admin_badge = ctx.clone();
     let ctx_user_badge = ctx.clone();
@@ -533,6 +443,7 @@ fn render_windows_permissions(ctx: &UiContext) -> AnyElement {
         .child(
             Button::secondary()
                 .test_id("settings-elevate")
+                .element_ref(&settings_target(ctx, "settings-elevate"))
                 .label(move || SharedString::from(ctx_restart_lbl.tr("permissions.restart")))
                 .optional_accessibility_label(move || {
                     Some(SharedString::from(
@@ -545,25 +456,26 @@ fn render_windows_permissions(ctx: &UiContext) -> AnyElement {
                 }),
         );
 
-    Card::new()
-        .test_id("settings.app.permissions")
-        .title(move || SharedString::from(ctx_title.tr("settings.app.permissions")))
-        .child(current_row)
-        .child(setting_toggle_row(
-            ctx,
-            "always-admin",
-            "settings.always.admin",
-            "settings.always.admin.hint",
-            move || ui.with(|u| u.always_admin),
-            false,
-            Action::SetAlwaysAdmin,
-        ))
-        .into_element()
+    settings_group(
+        ctx,
+        "settings.app.permissions",
+        [
+            current_row.into_element(),
+            setting_toggle_row(
+                ctx,
+                "always-admin",
+                "settings.always.admin",
+                "settings.always.admin.hint",
+                move || ui.with(|u| u.always_admin),
+                false,
+                Action::SetAlwaysAdmin,
+            ),
+        ],
+    )
 }
 
 fn render_macos_permissions(ctx: &UiContext) -> AnyElement {
     let ui = ctx.ui;
-    let ctx_title = ctx.clone();
     let ctx_hint = ctx.clone();
 
     let allowed_pair = |ok: bool| {
@@ -613,19 +525,20 @@ fn render_macos_permissions(ctx: &UiContext) -> AnyElement {
         },
     );
 
-    Card::new()
-        .test_id("settings.app.permissions")
-        .title(move || SharedString::from(ctx_title.tr("settings.app.permissions")))
-        .child(accessibility_row)
-        .child(monitoring_row)
-        .child(posting_row)
-        .child(bluetooth_row)
-        .child(
+    settings_group(
+        ctx,
+        "settings.app.permissions",
+        [
+            accessibility_row,
+            monitoring_row,
+            posting_row,
+            bluetooth_row,
             text(move || SharedString::from(ctx_hint.tr("permissions.mac.hint")))
                 .text_size(DESCRIPTION)
-                .text_color(adaptive_color(|p| p.muted_foreground)),
-        )
-        .into_element()
+                .text_color(adaptive_color(|p| p.muted_foreground))
+                .into_element(),
+        ],
+    )
 }
 
 fn mac_permission_row(
@@ -766,53 +679,34 @@ fn render_notifications_section(ctx: &UiContext) -> AnyElement {
             )
         }));
 
-    let ctx_title = ctx.clone();
-    Card::new()
-        .test_id("settings.notifications")
-        .title(move || SharedString::from(ctx_title.tr("settings.notifications")))
-        .child(setting_row(
-            "notifications",
-            setting_text(
-                ctx,
-                "settings.notifications.toggle",
-                "settings.notifications.hint",
+    settings_group(
+        ctx,
+        "settings.notifications",
+        [
+            setting_row(
+                "notifications",
+                setting_text(
+                    ctx,
+                    "settings.notifications.toggle",
+                    "settings.notifications.hint",
+                ),
+                controls,
             ),
-            controls,
-        ))
-        .child(setting_toggle_row(
-            ctx,
-            "wait-warning",
-            "settings.connection.wait.warning",
-            "settings.connection.wait.warning.hint",
-            move || ui.with(|u| u.connection_wait_warning),
-            false,
-            Action::SetConnectionWaitWarning,
-        ))
-        .into_element()
+            setting_toggle_row(
+                ctx,
+                "wait-warning",
+                "settings.connection.wait.warning",
+                "settings.connection.wait.warning.hint",
+                move || ui.with(|u| u.connection_wait_warning),
+                false,
+                Action::SetConnectionWaitWarning,
+            ),
+        ],
+    )
 }
 
 fn render_about_section(ctx: &UiContext) -> AnyElement {
     let ui = ctx.ui;
-
-    let ctx_wizard_a11y = ctx.clone();
-    let ctx_wizard_tip = ctx.clone();
-    let ctx_wizard_cmd = ctx.clone();
-    let wizard_button = Button::ghost()
-        .test_id("wizard")
-        .icon(IconName::WandSparkles)
-        .text_color(adaptive_color(|p| p.primary))
-        .optional_accessibility_label(move || {
-            Some(SharedString::from(ctx_wizard_a11y.tr("settings.wizard")))
-        })
-        .with_style(move |b| {
-            let ctx_t = ctx_wizard_tip.clone();
-            b.tooltip(reactive_tooltip(move || {
-                SharedString::from(ctx_t.tr("settings.wizard"))
-            }))
-        })
-        .on_press(move || {
-            ctx_wizard_cmd.dispatch(UiCommand::App(Action::Wizard, String::new()));
-        });
 
     let about_links = view()
         .flex_row()
@@ -857,6 +751,7 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
                 let ctx_cmd = ctx.clone();
                 Button::ghost()
                     .test_id(id)
+                    .element_ref(&settings_target(ctx, id))
                     .role(AccessibilityRole::Link)
                     .icon(icon_name)
                     .text_color(adaptive_color(move |p| p.about_link_colors[color_idx]))
@@ -877,7 +772,8 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
 
     let about_header = view()
         .w_full()
-        .p(rems(1.0))
+        .px(rems(0.875))
+        .py(rems(1.0))
         .flex_row()
         .items_center()
         .justify_between()
@@ -896,17 +792,10 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
                         .gap(rems(0.125))
                         .min_w(px(0.0))
                         .child(
-                            view()
-                                .flex_row()
-                                .items_center()
-                                .gap(rems(0.25))
-                                .child(
-                                    text("TapRelay")
-                                        .text_size(TITLE_SMALL)
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(adaptive_color(|p| p.foreground)),
-                                )
-                                .child(wizard_button),
+                            text("TapRelay")
+                                .text_size(TITLE_SMALL)
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(adaptive_color(|p| p.foreground)),
                         )
                         .child(
                             Tag::secondary()
@@ -930,10 +819,11 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
 
     let updates_band = view()
         .w_full()
-        .p(rems(1.0))
+        .px(rems(0.875))
+        .py(rems(1.0))
         .gap(rems(0.75))
         .border_t_1()
-        .border_color(adaptive_color(|p| p.border))
+        .border_color(adaptive_color(|p| p.preference_border()))
         .child(updates::render_update_settings(ctx));
 
     let ctx_app_lbl = ctx.clone();
@@ -945,9 +835,10 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
 
     let storage_band = view()
         .w_full()
-        .p(rems(1.0))
+        .px(rems(0.875))
+        .py(rems(1.0))
         .border_t_1()
-        .border_color(adaptive_color(|p| p.border))
+        .border_color(adaptive_color(|p| p.preference_border()))
         .child(
             view()
                 .w_full()
@@ -1036,18 +927,12 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
 
     let star_banner = view()
         .w_full()
-        .px(rems(1.0))
+        .px(rems(0.875))
         .py(rems(0.75))
         .border_t_1()
         .border_color(adaptive_color(|p| p.star_banner_border))
         .bg(adaptive_color(|p| p.star_banner_bg))
-        .rounded_b(move || {
-            if dark() {
-                px(RADIUS_LG_PT)
-            } else {
-                px((RADIUS_LG_PT - 1.0).max(0.0))
-            }
-        })
+        .rounded_b(px(RADIUS_XL_PT - 1.0))
         .flex_row()
         .items_center()
         .gap(rems(0.625))
@@ -1094,11 +979,9 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
         );
 
     let ctx_title = ctx.clone();
-    Card::new()
+    preference_card()
         .test_id("settings.about")
         .title(move || SharedString::from(ctx_title.tr("settings.about")))
-        .padding(px(0.0))
-        .gap(px(0.0))
         .overflow_hidden()
         .child(about_header)
         .child(updates_band)
@@ -1123,27 +1006,28 @@ pub(super) fn setting_row(
         .into_element()
 }
 
+fn setting_label(ctx: &UiContext, label_key: &'static str) -> View {
+    let ctx_label = ctx.clone();
+    view().gap(rems(0.125)).child(
+        text(move || SharedString::from(ctx_label.tr(label_key)))
+            .text_size(BODY_SMALL)
+            .line_height(LineHeight::Multiple(1.35))
+            .text_color(adaptive_color(|p| p.foreground)),
+    )
+}
+
 pub(super) fn setting_text(
     ctx: &UiContext,
     label_key: &'static str,
     hint_key: &'static str,
 ) -> View {
-    let ctx_label = ctx.clone();
     let ctx_hint = ctx.clone();
-    view()
-        .gap(rems(0.25))
-        .child(
-            text(move || SharedString::from(ctx_label.tr(label_key)))
-                .text_size(BODY_SMALL)
-                .line_height(LineHeight::Multiple(1.35))
-                .text_color(adaptive_color(|p| p.foreground)),
-        )
-        .child(
-            text(move || SharedString::from(ctx_hint.tr(hint_key)))
-                .text_size(DESCRIPTION_SMALL)
-                .line_height(LineHeight::Multiple(1.35))
-                .text_color(adaptive_color(|p| p.muted_foreground)),
-        )
+    setting_label(ctx, label_key).child(
+        text(move || SharedString::from(ctx_hint.tr(hint_key)))
+            .text_size(DESCRIPTION_SMALL)
+            .line_height(LineHeight::Multiple(1.35))
+            .text_color(adaptive_color(|p| p.muted_foreground)),
+    )
 }
 
 pub(super) fn setting_switch<M1, M2>(
@@ -1156,41 +1040,12 @@ pub(super) fn setting_switch<M1, M2>(
 ) -> SwitchElement {
     let ctx_label = ctx.clone();
     let ctx_change = ctx.clone();
-    switch()
+    preference_switch()
         .test_id(id)
+        .element_ref(&settings_target(ctx, id))
         .checked(checked)
         .disabled(disabled)
         .accessibility_label(move || Some(SharedString::from(ctx_label.tr(label_key))))
-        .cursor_pointer()
-        .rounded_full()
-        .focus_visible(|s| {
-            s.ring(px(2.0))
-                .ring_color(adaptive_color(|p| p.ring))
-                .ring_offset(px(2.0))
-                .ring_offset_color(adaptive_color(|p| p.group_box))
-        })
-        .disabled_style(|s| s.opacity(0.5))
-        .track_style(|s| {
-            s.w(px(36.0))
-                .h(px(20.0))
-                .p(px(2.0))
-                .flex_row()
-                .items_center()
-                .rounded_full()
-                .bg(adaptive_color(|p| p.switch))
-                .checked(|c| c.bg(adaptive_color(|p| p.primary)))
-                .transition_colors()
-                .duration(150.0)
-        })
-        .thumb_style(|s| {
-            s.size(px(16.0))
-                .rounded_full()
-                .bg(adaptive_color(|p| p.primary_foreground))
-                .shadow_xs()
-                .checked(|c| c.translate_x(px(16.0)))
-                .transition_transform()
-                .duration(150.0)
-        })
         .on_change(move |next: &bool| {
             ctx_change.dispatch(UiCommand::App(
                 action,
@@ -1229,6 +1084,7 @@ fn action_icon_button(
     let ctx_cmd = ctx.clone();
     Button::ghost()
         .test_id(id.to_owned())
+        .element_ref(&settings_target(ctx, id))
         .icon(icon_name)
         .optional_accessibility_label(move || Some(SharedString::from(ctx_a11y.tr(label_key))))
         .with_style(move |b| {
@@ -1240,20 +1096,4 @@ fn action_icon_button(
         .on_press(move || {
             ctx_cmd.dispatch(UiCommand::App(action, String::new()));
         })
-}
-
-fn reactive_tooltip(content: impl IntoReactive<SharedString>) -> TooltipElement {
-    tooltip()
-        .px(rems(0.5))
-        .py(rems(0.25))
-        .rounded(px(RADIUS_SM_PT))
-        .bg(adaptive_color(|p| p.popover))
-        .border_1()
-        .border_color(adaptive_color(|p| p.border))
-        .shadow_md()
-        .child(
-            text(content)
-                .text_size(DESCRIPTION_COMPACT)
-                .text_color(adaptive_color(|p| p.popover_foreground)),
-        )
 }

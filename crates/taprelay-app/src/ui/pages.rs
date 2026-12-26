@@ -151,11 +151,28 @@ pub(crate) fn render_receiver_description(
     outer_test_id: Option<&'static str>,
 ) -> AnyElement {
     let ui = ctx.ui;
+    let has_devices = computed(move || {
+        ui.with(|u| !u.paired_devices.is_empty() && !u.discovery_status.is_empty())
+    });
+    let ctx = ctx.clone();
+    when(has_devices, move || {
+        let status = render_discovery_status(&ctx);
+        if let Some(id) = outer_test_id {
+            view().test_id(id).child(status).into_element()
+        } else {
+            status
+        }
+    })
+    .into_element()
+}
+
+fn render_discovery_status(ctx: &UiContext) -> AnyElement {
+    let ui = ctx.ui;
     let scanning = computed(move || ui.with(|u| u.scanning));
     let status = computed(move || SharedString::from(ui.with(|u| u.discovery_status.clone())));
 
-    let mut container = view()
-        .test_id(outer_test_id.unwrap_or("receiver-discovery-status"))
+    view()
+        .test_id("receiver-discovery-status")
         .role(AccessibilityRole::Status)
         .label(status)
         .child(
@@ -170,15 +187,8 @@ pub(crate) fn render_receiver_description(
                     .text_size(DESCRIPTION)
                     .text_color(adaptive_color(|p| p.muted_foreground))
             }),
-        );
-
-    if let Some(id) = outer_test_id {
-        container = view()
-            .test_id(id)
-            .child(container.test_id("receiver-discovery-status"));
-    }
-
-    container.into_element()
+        )
+        .into_element()
 }
 
 pub(crate) fn render_copy_diagnostics_button(ctx: &UiContext) -> Button {
@@ -197,49 +207,37 @@ pub(crate) fn render_copy_diagnostics_button(ctx: &UiContext) -> Button {
 pub(crate) fn render_receiver_actions(ctx: &UiContext) -> Vec<AnyElement> {
     let ui = ctx.ui;
     let scanning = computed(move || ui.with(|u| u.scanning));
-    let locale = computed(move || ui.with(|u| u.locale.clone()));
-
+    let ctx_copy = ctx.clone();
+    let diagnostics = ctx.tr("diagnostics.copy");
     let ctx_refresh = ctx.clone();
-    let refresh_btn = dynamic(move || {
-        let _loc = locale.get();
-        let ctx_r = ctx_refresh.clone();
-        let label = untracked(|| ctx_r.tr("receiver.refresh"));
-        untracked(move || {
-            Button::ghost()
-                .test_id("receiver-refresh")
-                .icon(IconName::RefreshCw)
-                .tooltip(label.clone())
-                .accessibility_label(label)
-                .disabled(scanning)
-                .on_press(move || ctx_r.dispatch(UiCommand::App(Action::Refresh, String::new())))
-                .into_element()
-        })
-    })
-    .into_element();
-
+    let refresh = ctx.tr("receiver.refresh");
     let ctx_settings = ctx.clone();
-    let settings_btn = dynamic(move || {
-        let _loc = locale.get();
-        let ctx_s = ctx_settings.clone();
-        let label = untracked(|| ctx_s.tr("receiver.open.settings"));
-        untracked(move || {
-            Button::ghost()
-                .test_id("receiver-settings")
-                .icon(IconName::Settings)
-                .tooltip(label.clone())
-                .accessibility_label(label)
-                .on_press(move || {
-                    ctx_s.dispatch(UiCommand::App(Action::BluetoothSettings, String::new()))
-                })
-                .into_element()
-        })
-    })
-    .into_element();
+    let settings = SharedString::from(ctx.tr("receiver.open.settings"));
 
     vec![
-        render_copy_diagnostics_button(ctx).into_element(),
-        refresh_btn,
-        settings_btn,
+        Button::ghost()
+            .test_id("copy-connection-diagnostics")
+            .icon(IconName::ScrollText)
+            .tooltip(diagnostics.clone())
+            .accessibility_label(diagnostics)
+            .on_press(move || ctx_copy.dispatch(UiCommand::CopyDiagnostics))
+            .into_element(),
+        Button::ghost()
+            .test_id("receiver-refresh")
+            .icon(IconName::RefreshCw)
+            .tooltip(refresh.clone())
+            .accessibility_label(refresh)
+            .disabled(scanning)
+            .on_press(move || ctx_refresh.dispatch(UiCommand::App(Action::Refresh, String::new())))
+            .into_element(),
+        Button::secondary()
+            .test_id("receiver-settings")
+            .label(settings.clone())
+            .accessibility_label(settings)
+            .on_press(move || {
+                ctx_settings.dispatch(UiCommand::App(Action::BluetoothSettings, String::new()))
+            })
+            .into_element(),
     ]
 }
 

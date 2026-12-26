@@ -6,7 +6,7 @@ use nsh_core::{
     prelude::set_clipboard_text,
 };
 use taprelay_core::{
-    devices::Availability,
+    devices::{AdapterState, Availability, DiscoveryState},
     state::{Knowledge, Target},
 };
 
@@ -130,6 +130,45 @@ fn list_scrollbars_stay_aligned_with_the_viewport_while_content_scrolls() {
 }
 
 #[test]
+fn receiver_errors_and_connection_instructions_are_visible_without_hover() {
+    let receiver = Receiver::new();
+    receiver.state.lock().unwrap().targets[0].subscribed = Knowledge::No;
+    let mut session = open_with_transport(900., 500., Some(Box::new(receiver.clone())));
+    session.app.press("id:0-3").unwrap();
+    session.settle();
+    assert!(!session.app.screen().enabled("id:device-tablet").unwrap());
+    let detail = session
+        .app
+        .screen()
+        .match_texts("id:receiver-status-tablet")
+        .unwrap()
+        .join("");
+    assert!(detail.contains("Bluetooth settings"), "{detail}");
+
+    {
+        let mut state = receiver.state.lock().unwrap();
+        state.targets.clear();
+        state.discovery = DiscoveryState::Failed;
+    }
+    session.wait_until(|_, ui| ui.paired_devices.is_empty());
+    for (state, key) in [
+        (AdapterState::Available, "receiver.scan.failed"),
+        (AdapterState::Disabled, "receiver.adapter.off"),
+    ] {
+        receiver.state.lock().unwrap().adapter_state = state;
+        let expected = crate::i18n::tr("en", key);
+        session.wait_until(move |_, ui| ui.discovery_status == expected);
+        let text = session
+            .app
+            .screen()
+            .match_texts("id:receiver-empty")
+            .unwrap()
+            .join("");
+        assert_eq!(text, crate::i18n::tr("en", key));
+    }
+}
+
+#[test]
 fn device_controls_route_identity_reject_unavailable_and_disconnect() {
     let receiver = Receiver::new();
     {
@@ -184,6 +223,32 @@ fn device_controls_route_identity_reject_unavailable_and_disconnect() {
         [Call::Refresh, Call::Select("tablet".into())]
     );
 
+    receiver.connected();
+    session.wait_until(|_, ui| ui.ready);
+    assert_eq!(
+        session.app.screen().matches("id:receiver-discovery-status"),
+        Ok(false)
+    );
+    assert_eq!(
+        session
+            .app
+            .screen()
+            .match_texts("id:receiver-status-tablet")
+            .unwrap()
+            .join(""),
+        crate::i18n::tr("en", "receiver.selected")
+    );
+    receiver.state.lock().unwrap().ready = false;
+    session.wait_until(|_, ui| !ui.ready);
+    assert_eq!(
+        session
+            .app
+            .screen()
+            .match_texts("id:receiver-status-tablet")
+            .unwrap()
+            .join(""),
+        crate::i18n::tr("en", "receiver.synchronizing")
+    );
     receiver.connected();
     session.wait_until(|_, ui| ui.ready);
 

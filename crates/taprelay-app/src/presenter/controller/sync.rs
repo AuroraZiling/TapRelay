@@ -115,7 +115,10 @@ impl Controller {
         ));
         ui.receiver_next_allowed = taprelay_core::devices::receiver_next_allowed(s);
         ui.device_selected = s.selected.is_some();
-        ui.discovery_status = self.tr(crate::presenter::presentation::receiver::page_status_key(s));
+        ui.discovery_status = match crate::presenter::presentation::receiver::page_status_key(s) {
+            keys::RECEIVER_READY => String::new(),
+            key => self.tr(key),
+        };
         let scope = if self.fatal.is_some() {
             crate::presenter::feedback::ErrorScope::Startup
         } else if self.runtime.stopped() {
@@ -327,22 +330,19 @@ impl Controller {
             row.pending = FunctionId::from_stable_id(&row.id)
                 .is_some_and(|id| self.runtime.toggling_function(id));
         }
+        let row_status = crate::presenter::presentation::receiver::RowStatus::from(s);
         if self
             .previous_devices
             .as_ref()
-            .is_none_or(|(targets, selected, previous, adapter)| {
+            .is_none_or(|(targets, selected, previous, status)| {
                 targets != &s.targets
                     || selected != &s.selected
                     || *previous != locale
-                    || *adapter != s.adapter_state
+                    || *status != row_status
             })
         {
-            self.previous_devices = Some((
-                s.targets.clone(),
-                s.selected.clone(),
-                locale,
-                s.adapter_state,
-            ));
+            self.previous_devices =
+                Some((s.targets.clone(), s.selected.clone(), locale, row_status));
             let rows: Vec<_> = s
                 .targets
                 .iter()

@@ -95,7 +95,7 @@ pub struct Controller {
         Vec<Target>,
         Option<String>,
         &'static str,
-        taprelay_core::devices::AdapterState,
+        crate::presenter::presentation::receiver::RowStatus,
     )>,
     previous_bindings: Option<(u64, &'static str, usize)>,
     previous_checks: Option<([bool; 4], bool, bool, &'static str)>,

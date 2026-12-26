@@ -131,6 +131,7 @@ pub fn page_status_key(state: &Snapshot) -> &'static str {
         {
             keys::RECEIVER_EMPTY
         }
+        _ if receiver_next_allowed(state) => keys::RECEIVER_READY,
         _ => keys::RECEIVER_HELP,
     }
 }
@@ -159,6 +160,27 @@ pub fn session_status_key(state: &Snapshot) -> &'static str {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct RowStatus {
+    adapter: AdapterState,
+    ready: bool,
+    suspended: bool,
+    switching: bool,
+    paused: bool,
+}
+
+impl From<&Snapshot> for RowStatus {
+    fn from(state: &Snapshot) -> Self {
+        Self {
+            adapter: state.adapter_state,
+            ready: state.ready,
+            suspended: state.hid_suspended,
+            switching: state.profile_switching,
+            paused: state.service_paused,
+        }
+    }
+}
+
 pub fn row(target: &Target, state: &Snapshot, tr: impl Fn(&'static str) -> String) -> DeviceRow {
     let selected = state
         .selected
@@ -177,7 +199,7 @@ pub fn row(target: &Target, state: &Snapshot, tr: impl Fn(&'static str) -> Strin
         // A bond alone is not a live receiver. Require a connected link,
         // plus its HID subscription while the service is published. A linked
         // paired receiver may restart a paused service to subscribe again.
-        ("", keys::RECEIVER_HOST_HINT)
+        ("", keys::RECEIVER_WAITING)
     };
     let connection = if selected
         && target.connection == Connection::Connected
@@ -195,8 +217,10 @@ pub fn row(target: &Target, state: &Snapshot, tr: impl Fn(&'static str) -> Strin
         match connection {
             Connection::AwaitingHostSubscription => keys::RECEIVER_HOST_HINT,
             Connection::Synchronizing => keys::RECEIVER_SYNCHRONIZING,
+            Connection::Connected if selected => keys::RECEIVER_SELECTED,
             Connection::Connected => keys::RECEIVER_READY,
             Connection::Failed => keys::RECEIVER_CONNECT_FAILED,
+            Connection::Disconnected if action.is_empty() => keys::RECEIVER_HOST_HINT,
             Connection::Disconnected if target.link == Knowledge::Yes => keys::RECEIVER_LINKED,
             Connection::Disconnected => match target.pairing {
                 Knowledge::Yes => keys::RECEIVER_PAIRED_DISCONNECTED,
@@ -430,6 +454,8 @@ mod tests {
         assert_eq!(project(&target).status, "paired");
         target.link = Knowledge::Yes;
         assert_eq!(project(&target).status, "linked");
+        assert_eq!(project(&target).detail, keys::RECEIVER_HOST_HINT);
+        target.subscribed = Knowledge::Yes;
         assert_eq!(project(&target).detail, keys::RECEIVER_LINKED);
         target.connection = Connection::Connected;
         assert_eq!(project(&target).status, "ready");
@@ -458,15 +484,16 @@ mod tests {
         target.pairing = Knowledge::Yes;
         let paired = project(&target, &state);
         assert_eq!(paired.action, "");
+        assert_eq!(paired.action_label, "Waiting");
         assert_eq!(
-            paired.action_label,
-            "On the receiver, open Bluetooth and connect to this PC. TapRelay detects its HID subscription automatically."
+            paired.detail,
+            rust_i18n::t!(keys::RECEIVER_HOST_HINT, locale = "en")
         );
         assert!(!paired.enabled);
         assert!(paired.paired);
         target.link = Knowledge::Yes;
         target.subscribed = Knowledge::Yes;
-        assert_eq!(project(&target, &state).action_label, "Start session");
+        assert_eq!(project(&target, &state).action_label, "Use device");
         state.selected = Some("stable".into());
         target.connection = Connection::Connected;
         assert_eq!(project(&target, &state).action, "disconnect-device");

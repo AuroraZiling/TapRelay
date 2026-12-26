@@ -1284,7 +1284,9 @@ pub fn key_name(key: u8) -> String {
         }
 
         if scan_code != 0 {
-            let extended = u32::from(scan_code & 0xff00 != 0) << 24;
+            // Some layouts return the shared keypad scan code without its E0 prefix.
+            let navigation = matches!(key, 0x21..=0x28 | 0x2d | 0x2e);
+            let extended = u32::from(navigation || scan_code & 0xff00 != 0) << 24;
             let parameter = ((scan_code & 0xff) << 16) | extended;
             let mut text = [0u16; 64];
             let count = GetKeyNameTextW(parameter as i32, &mut text);
@@ -1841,6 +1843,24 @@ mod tests {
             replay_key(0x0d, false).dwFlags.0 & KEYEVENTF_EXTENDEDKEY.0,
             0
         );
+    }
+
+    #[test]
+    fn navigation_keys_are_distinct_from_the_numeric_keypad() {
+        for (key, keypad) in [
+            (0x21, 0x69),
+            (0x22, 0x63),
+            (0x23, 0x61),
+            (0x24, 0x67),
+            (0x25, 0x64),
+            (0x26, 0x68),
+            (0x27, 0x66),
+            (0x28, 0x62),
+            (0x2d, 0x60),
+            (0x2e, 0x6e),
+        ] {
+            assert_ne!(key_name(key), key_name(keypad), "key {key:#x}");
+        }
     }
 
     #[test]

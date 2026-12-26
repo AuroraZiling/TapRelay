@@ -1,4 +1,4 @@
-use super::{Controller, Presentation, Shell};
+use super::{Controller, FeedbackKind, Presentation, Shell};
 use crate::{
     presenter::presentation::updates::{UpdateOffer, UpdateStatus},
     updates::{self, Check, Notes, PreparedUpdate, Target},
@@ -243,7 +243,7 @@ impl Controller {
             {
                 state.start_download(target);
             } else if state.status == UpdateStatus::CheckFailed {
-                self.say(self.tr("updates.check_failed"));
+                self.feedback(FeedbackKind::Error, self.tr("updates.check_failed"));
                 return;
             }
         }
@@ -358,7 +358,7 @@ impl Controller {
         self.updates.status = UpdateStatus::ApplyFailed;
         #[cfg(windows)]
         if error.is::<super::lifecycle::UpdateUserHandoffError>() {
-            self.say(self.tr("updates.user_handoff_failed"));
+            self.feedback(FeedbackKind::Error, self.tr("updates.user_handoff_failed"));
         }
     }
 

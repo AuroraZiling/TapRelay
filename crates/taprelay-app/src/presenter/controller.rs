@@ -4,7 +4,7 @@ use crate::{
     platform::administrator,
     platform::desktop::{self, Desktop},
     presenter::action::{self, Action},
-    presenter::feedback::WaitWarning,
+    presenter::feedback::{FeedbackKind, WaitWarning},
     presenter::presentation::startup::State as StartupState,
     presenter::presentation::{
         BindingCaptureState, BindingRow, FunctionBindingRow, GestureAction, Presentation,
@@ -84,6 +84,7 @@ pub struct Controller {
     stage_key: String,
     stage_since: Instant,
     pub pending_notification: Option<String>,
+    feedback_kind: FeedbackKind,
     exit: Option<ExitIntent>,
     last_error: String,
     last_notification: Instant,
@@ -154,6 +155,7 @@ impl Controller {
             stage_key: String::new(),
             stage_since: now,
             pending_notification: None,
+            feedback_kind: FeedbackKind::Info,
             exit: None,
             last_error: String::new(),
             last_notification: now - Duration::from_secs(120),
@@ -254,7 +256,18 @@ impl Controller {
     }
 
     pub fn say(&mut self, message: String) {
+        self.feedback(FeedbackKind::Info, message);
+    }
+
+    fn feedback(&mut self, kind: FeedbackKind, message: String) {
+        self.feedback_kind = kind;
         self.pending_notification = Some(message);
+    }
+
+    pub(crate) fn take_feedback(&mut self) -> Option<(FeedbackKind, String)> {
+        self.pending_notification
+            .take()
+            .map(|message| (std::mem::take(&mut self.feedback_kind), message))
     }
 
     pub fn passthrough_feedback(
@@ -285,7 +298,7 @@ impl Controller {
     pub fn error(&mut self, message: &str) {
         tracing::error!("{message}");
         let summary = self.tr(crate::presenter::feedback::operation_error_key(message));
-        self.say(summary.clone());
+        self.feedback(FeedbackKind::Error, summary.clone());
         self.notify_error(&summary);
     }
 

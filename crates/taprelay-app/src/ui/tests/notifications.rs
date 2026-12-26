@@ -101,10 +101,11 @@ fn notification_content_exposes_a_polite_live_region_in_both_languages() {
         }
     });
 
-    for message in ["Connected to Tablet", "已连接到平板"] {
+    for (locale, message) in [("en", "Connected to Tablet"), ("zh-CN", "已连接到平板")] {
         seen_regions.lock().unwrap().clear();
         let text = message.to_owned();
-        session.handle.update(false, move |controller, _| {
+        session.handle.update(false, move |controller, ui| {
+            ui.locale = locale.to_owned();
             controller.say(text);
         });
         session.app.run_for(Duration::ZERO).unwrap();
@@ -119,6 +120,14 @@ fn notification_content_exposes_a_polite_live_region_in_both_languages() {
         assert_eq!(node.role, Some(AccessibilityRole::Status));
         assert_eq!(node.label.as_deref(), Some(message));
         assert_eq!(node.value.as_deref(), Some(message));
+        let dismiss = crate::i18n::tr(locale, "common.dismiss");
+        assert!(
+            session
+                .app
+                .screen()
+                .matches(&format!("id:toast-host >> role:button[{dismiss}]"))
+                .unwrap()
+        );
 
         let records = seen_regions.lock().unwrap();
         assert!(

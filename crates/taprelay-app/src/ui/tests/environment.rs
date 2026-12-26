@@ -35,6 +35,10 @@ fn startup_failure_can_copy_diagnostics_with_the_keyboard() {
     assert!(report.contains("Receiver: none selected"));
     assert!(!report.contains("private startup failure"));
 
+    session
+        .app
+        .wait_for("id:toast-host >> role:status")
+        .unwrap();
     let toast_node = session
         .app
         .screen()

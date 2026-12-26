@@ -159,7 +159,7 @@ struct SyncPlan {
     mica_active: bool,
     active_dialog: u8,
     dark_change: Option<bool>,
-    feedback_toast: Option<String>,
+    feedback_toast: Option<(crate::presenter::feedback::FeedbackKind, String)>,
     progress_change: Option<String>,
     ripple_pulses: u64,
     clear_ripples: bool,
@@ -512,9 +512,17 @@ impl UiContext {
             let result = match &cmd {
                 UiCommand::CopyDiagnostics => {
                     let report = diagnostics::connection_report(&state.controller.runtime.state);
-                    drop(set_clipboard_text(report));
-                    let message = state.controller.tr("diagnostics.copied");
-                    state.controller.say(message);
+                    let answer = set_clipboard_text(report);
+                    let toasts = self.toasts;
+                    let success = state.controller.tr("diagnostics.copied");
+                    let failure = state.controller.tr("diagnostics.copy_failed");
+                    spawn(async move {
+                        match answer.await {
+                            ClipboardWrite::Written => toasts.success(success),
+                            ClipboardWrite::Failed => toasts.error(failure),
+                            ClipboardWrite::Requested => toasts.info(success),
+                        }
+                    });
                     Ok(())
                 }
                 UiCommand::App(action, value) => state.controller.action(&mut ui, *action, value),
@@ -893,7 +901,7 @@ impl UiContext {
                 .action(&mut ui, Action::LoadUpdateNotes, "");
         }
 
-        let feedback_toast = state.controller.pending_notification.take();
+        let feedback_toast = state.controller.take_feedback();
         let progress_change = if state.last_progress_message != ui.progress_message {
             state.last_progress_message = ui.progress_message.clone();
             Some(ui.progress_message.clone())
@@ -1051,8 +1059,8 @@ impl UiContext {
             self.active_dialog.set(active_dialog);
         });
 
-        if let Some(message) = plan.feedback_toast {
-            toasts::push_feedback(self.toasts, message);
+        if let Some((kind, message)) = plan.feedback_toast {
+            toasts::push_feedback(self.toasts, kind, message);
         }
         if let Some(progress) = plan.progress_change {
             toasts::set_progress(self.toasts, progress);

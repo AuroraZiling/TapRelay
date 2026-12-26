@@ -114,7 +114,9 @@ impl Controller {
         while let Some(notice) = self.runtime.take_notice() {
             match notice {
                 Notice::Error(error) => self.error(&error),
-                Notice::Test(TestStatus::Succeeded) => self.say(self.tr(keys::TEST_SENT)),
+                Notice::Test(TestStatus::Succeeded) => {
+                    self.feedback(FeedbackKind::Success, self.tr(keys::TEST_SENT))
+                }
                 Notice::Test(TestStatus::Failed(error)) => self.error(&error),
                 Notice::Test(_) => {}
                 Notice::Passthrough(notice) => passthrough_notice = Some(notice),
@@ -194,7 +196,7 @@ impl Controller {
             now,
         ) {
             let message = self.tr(keys::RECEIVER_TIMEOUT);
-            self.say(message.clone());
+            self.feedback(FeedbackKind::Warning, message.clone());
             self.notify_error(&message);
         }
         self.save_config();

@@ -1,6 +1,15 @@
 //! User-visible asynchronous states, independent of GUI widgets and wall-clock time.
 use std::time::{Duration, Instant};
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FeedbackKind {
+    #[default]
+    Info,
+    Success,
+    Warning,
+    Error,
+}
+
 pub fn operation_error_key(message: &str) -> &'static str {
     use crate::i18n::keys;
     match message {

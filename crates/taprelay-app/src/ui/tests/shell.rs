@@ -583,6 +583,50 @@ fn sidebar_state_is_saved_and_restored_when_the_view_is_recreated() {
 }
 
 #[test]
+fn stationary_window_skips_repeated_monitor_enumeration_while_keeping_runtime_polling_and_save() {
+    let mut session = open();
+    session.settle();
+
+    // Let the initial window state settle, then run 20 stationary 50ms pump ticks (1 second).
+    session.app.run_for(Duration::from_millis(50)).unwrap();
+    let baseline_queries = session
+        .handle
+        .with(|ctx| ctx.monitor_query_count_for_test());
+    let before_poll = session.handle.read(|c, _| c.last_system_poll);
+
+    for _ in 0..20 {
+        session.app.run_for(Duration::from_millis(50)).unwrap();
+    }
+
+    let after_stationary_queries = session
+        .handle
+        .with(|ctx| ctx.monitor_query_count_for_test());
+    assert_eq!(
+        after_stationary_queries, baseline_queries,
+        "20 stationary 50ms ticks must not re-enumerate native monitors"
+    );
+    // Runtime/controller polling still runs during the 50ms pump interval.
+    assert!(session.handle.read(|c, _| !c.runtime.stopped()));
+    assert!(
+        session
+            .handle
+            .read(move |c, _| c.last_system_poll >= before_poll)
+    );
+
+    // Resizing the window updates geometry and persists it on close-to-tray.
+    session
+        .app
+        .set_viewport(Size::new(px(1080.0), px(640.0)))
+        .unwrap();
+    session.app.run_for(Duration::from_millis(50)).unwrap();
+    session.app.press_window_close("main").unwrap();
+    session.settle();
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert_eq!(saved.window.width, 1080.0);
+    assert_eq!(saved.window.height, 640.0);
+}
+
+#[test]
 fn sidebar_toggles_and_navigates_in_both_locales() {
     let mut session = open();
     session

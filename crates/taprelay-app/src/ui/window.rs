@@ -31,6 +31,92 @@ struct NativeMonitor {
     primary: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct GeometrySyncKey {
+    minimized: bool,
+    mode: WindowMode,
+    bounds: Bounds<Points>,
+    content_bounds: Bounds<Points>,
+    scale_factor_bits: u32,
+    display: Option<DisplayId>,
+    displays: Vec<(DisplayId, Bounds<Points>, u32, bool)>,
+}
+
+impl GeometrySyncKey {
+    fn from_state(state: &WindowState, screen_list: &[Display]) -> Self {
+        Self {
+            minimized: state.minimized,
+            mode: state.mode,
+            bounds: state.bounds,
+            content_bounds: state.content_bounds,
+            scale_factor_bits: valid_scale(state.scale_factor).to_bits(),
+            display: state.display,
+            displays: screen_list
+                .iter()
+                .map(|d| {
+                    (
+                        d.id,
+                        d.bounds,
+                        valid_scale(d.scale_factor).to_bits(),
+                        d.primary,
+                    )
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct GeometryTracker {
+    last_key: Option<GeometrySyncKey>,
+    last_geometry: Option<Geometry>,
+    #[cfg(test)]
+    monitor_queries: usize,
+}
+
+impl GeometryTracker {
+    pub(crate) fn sync_state(&mut self, state: &WindowState, geometry: &mut Geometry) {
+        if !state.visible {
+            return;
+        }
+        let screen_list = untracked(displays);
+        self.sync_with_displays(state, &screen_list, geometry, query_native_monitors);
+    }
+
+    fn sync_with_displays(
+        &mut self,
+        state: &WindowState,
+        screen_list: &[Display],
+        geometry: &mut Geometry,
+        query_monitors: impl FnOnce() -> Vec<NativeMonitor>,
+    ) {
+        if !state.visible {
+            return;
+        }
+        let key = GeometrySyncKey::from_state(state, screen_list);
+        if self.last_key.as_ref() == Some(&key)
+            && let Some(cached) = &self.last_geometry
+        {
+            *geometry = cached.clone();
+            return;
+        }
+        apply_state_to_geometry_with(state, screen_list, geometry, || {
+            #[cfg(test)]
+            {
+                self.monitor_queries += 1;
+            }
+            query_monitors()
+        });
+        self.last_key = Some(key);
+        self.last_geometry = Some(geometry.clone());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn monitor_query_count(&self) -> usize {
+        self.monitor_queries
+    }
+}
+
 pub fn render_main_window(ctx: &UiContext, initial_geometry: &Geometry) -> AnyElement {
     let default_size = size(
         px(initial_geometry.width.max(Geometry::MIN_WIDTH)),
@@ -73,14 +159,13 @@ pub fn render_main_window(ctx: &UiContext, initial_geometry: &Geometry) -> AnyEl
             let Some(state) = win_fx.state() else {
                 return;
             };
+            let _displays = displays();
             untracked(|| {
                 if state.content_bounds.size.width.0 > 0.0 {
                     ctx_fx.viewport_width.set(state.content_bounds.size.width.0);
                 }
                 let next_geometry = if state.visible && !ctx_fx.is_hidden() {
-                    let mut current = ctx_fx.ui.with_untracked(|u| u.geometry.clone());
-                    apply_state_to_geometry(&state, &mut current);
-                    Some(current)
+                    Some(ctx_fx.sync_geometry_from_state(&state))
                 } else {
                     None
                 };
@@ -101,14 +186,15 @@ pub fn render_main_window(ctx: &UiContext, initial_geometry: &Geometry) -> AnyEl
     .into_element()
 }
 
-pub(crate) fn sync_geometry_from_window(win_ref: &WindowRef, geometry: &mut Geometry) {
+pub(crate) fn sync_geometry_from_window(
+    win_ref: &WindowRef,
+    tracker: &mut GeometryTracker,
+    geometry: &mut Geometry,
+) {
     let Some(state) = untracked(|| win_ref.state()) else {
         return;
     };
-    if !state.visible {
-        return;
-    }
-    apply_state_to_geometry(&state, geometry);
+    tracker.sync_state(&state, geometry);
 }
 
 pub(crate) fn execute_window_command(
@@ -154,7 +240,12 @@ pub(crate) fn shutdown_and_quit(ctx: &UiContext) {
     });
 }
 
-fn apply_state_to_geometry(state: &WindowState, geometry: &mut Geometry) {
+fn apply_state_to_geometry_with(
+    state: &WindowState,
+    screen_list: &[Display],
+    geometry: &mut Geometry,
+    query_monitors: impl FnOnce() -> Vec<NativeMonitor>,
+) {
     geometry.maximized = state.mode == WindowMode::Maximized;
     if state.mode == WindowMode::Normal && !state.minimized {
         let width = state.content_bounds.size.width.0;
@@ -162,9 +253,8 @@ fn apply_state_to_geometry(state: &WindowState, geometry: &mut Geometry) {
         if width >= Geometry::MIN_WIDTH && height >= Geometry::MIN_HEIGHT {
             geometry.width = width;
             geometry.height = height;
-            let screen_list = untracked(displays);
-            let monitors = query_native_monitors();
-            let (raw_x, raw_y) = logical_to_saved_origin(state, &screen_list, &monitors);
+            let monitors = query_monitors();
+            let (raw_x, raw_y) = logical_to_saved_origin(state, screen_list, &monitors);
             geometry.x = Some(raw_x);
             geometry.y = Some(raw_y);
         }
@@ -561,5 +651,106 @@ mod tests {
             resolve_placement(9000, 4000, win_size, &displays, &monitors);
         assert_eq!(offscreen_pos, WindowPosition::Center);
         assert_eq!(offscreen_id, None);
+    }
+
+    #[test]
+    fn geometry_tracker_skips_monitor_queries_while_stationary_and_updates_on_every_change() {
+        let displays = vec![
+            make_display(1, 0.0, 0.0, 1920.0, 1080.0, 1.0, true),
+            make_display(2, 1920.0, 0.0, 1920.0, 1080.0, 1.5, false),
+            make_display(3, -1920.0, 0.0, 1920.0, 1080.0, 1.25, false),
+        ];
+        let monitors = vec![
+            NativeMonitor {
+                id: DisplayId(1),
+                left: 0,
+                top: 0,
+                right: 1920,
+                bottom: 1080,
+                scale: 1.0,
+                primary: true,
+            },
+            NativeMonitor {
+                id: DisplayId(2),
+                left: 1920,
+                top: 0,
+                right: 4800,
+                bottom: 1620,
+                scale: 1.5,
+                primary: false,
+            },
+            NativeMonitor {
+                id: DisplayId(3),
+                left: -2400,
+                top: 0,
+                right: 0,
+                bottom: 1350,
+                scale: 1.25,
+                primary: false,
+            },
+        ];
+        let make_state =
+            |x: f32, y: f32, w: f32, h: f32, scale: f32, display: u64, mode: WindowMode| {
+                let bounds = Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+                let mut state = WindowState::new(bounds, WindowPlacement::new(mode, bounds));
+                state.scale_factor = scale;
+                state.display = Some(DisplayId(display));
+                state.visible = true;
+                state
+            };
+
+        let mut tracker = GeometryTracker::default();
+        let mut geometry = Geometry::default();
+
+        // 1. Initial sync queries monitors once; 20 subsequent stationary ticks do 0 queries.
+        let initial = make_state(160.0, 120.0, 950.0, 550.0, 1.0, 1, WindowMode::Normal);
+        tracker.sync_with_displays(&initial, &displays, &mut geometry, || monitors.clone());
+        assert_eq!(tracker.monitor_query_count(), 1);
+        assert_eq!((geometry.x, geometry.y), (Some(160), Some(120)));
+        assert_eq!((geometry.width, geometry.height), (950.0, 550.0));
+        assert!(!geometry.maximized);
+
+        for _ in 0..20 {
+            tracker.sync_with_displays(&initial, &displays, &mut geometry, || monitors.clone());
+        }
+        assert_eq!(
+            tracker.monitor_query_count(),
+            1,
+            "stationary window must not re-enumerate monitors"
+        );
+
+        // 2. Moving the window triggers 1 query and updates saved coordinates.
+        let moved = make_state(240.0, 180.0, 950.0, 550.0, 1.0, 1, WindowMode::Normal);
+        tracker.sync_with_displays(&moved, &displays, &mut geometry, || monitors.clone());
+        assert_eq!(tracker.monitor_query_count(), 2);
+        assert_eq!((geometry.x, geometry.y), (Some(240), Some(180)));
+
+        // 3. Resizing triggers 1 query and updates size.
+        let resized = make_state(240.0, 180.0, 1100.0, 620.0, 1.0, 1, WindowMode::Normal);
+        tracker.sync_with_displays(&resized, &displays, &mut geometry, || monitors.clone());
+        assert_eq!(tracker.monitor_query_count(), 3);
+        assert_eq!((geometry.width, geometry.height), (1100.0, 620.0));
+
+        // 4. Moving across to secondary 150% DPI display updates physical origin accurately.
+        let cross_screen = make_state(2220.0, 120.0, 1100.0, 620.0, 1.5, 2, WindowMode::Normal);
+        tracker.sync_with_displays(&cross_screen, &displays, &mut geometry, || monitors.clone());
+        assert_eq!(tracker.monitor_query_count(), 4);
+        assert_eq!((geometry.x, geometry.y), (Some(2370), Some(180)));
+
+        // 5. Maximizing preserves restored bounds and avoids unnecessary monitor enumeration.
+        let maximized = make_state(1920.0, 0.0, 1920.0, 1080.0, 1.5, 2, WindowMode::Maximized);
+        tracker.sync_with_displays(&maximized, &displays, &mut geometry, || monitors.clone());
+        assert_eq!(tracker.monitor_query_count(), 4);
+        assert!(geometry.maximized);
+        assert_eq!((geometry.x, geometry.y), (Some(2370), Some(180)));
+        assert_eq!((geometry.width, geometry.height), (1100.0, 620.0));
+
+        // 6. Restoring onto negative-coordinate display queries once and updates coordinates.
+        let restored = make_state(-1680.0, 120.0, 950.0, 550.0, 1.25, 3, WindowMode::Normal);
+        tracker.sync_with_displays(&restored, &displays, &mut geometry, || monitors.clone());
+        assert_eq!(tracker.monitor_query_count(), 5);
+        assert!(!geometry.maximized);
+        assert_eq!((geometry.x, geometry.y), (Some(-2100), Some(150)));
+        assert_eq!((geometry.width, geometry.height), (950.0, 550.0));
     }
 }

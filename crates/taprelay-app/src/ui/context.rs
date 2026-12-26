@@ -116,6 +116,7 @@ struct UiState {
     controller: Controller,
     elements: HashMap<String, ElementRef>,
     window_ref: Option<WindowRef>,
+    geometry_tracker: window::GeometryTracker,
     window_content_origin: (f32, f32),
     window_scale_factor: f32,
     window_visible: bool,
@@ -208,6 +209,7 @@ impl UiContext {
                 controller,
                 elements: HashMap::new(),
                 window_ref: None,
+                geometry_tracker: window::GeometryTracker::default(),
                 window_content_origin: (0.0, 0.0),
                 window_scale_factor: 1.0,
                 window_visible: true,
@@ -282,6 +284,23 @@ impl UiContext {
         output
     }
 
+    pub(crate) fn sync_geometry_from_state(
+        &self,
+        win_state: &nsh_core::desktop::WindowState,
+    ) -> crate::config::Geometry {
+        let mut geometry = self.ui.with_untracked(|u| u.geometry.clone());
+        self.inner
+            .borrow_mut()
+            .geometry_tracker
+            .sync_state(win_state, &mut geometry);
+        geometry
+    }
+
+    #[cfg(test)]
+    pub(crate) fn monitor_query_count_for_test(&self) -> usize {
+        self.inner.borrow().geometry_tracker.monitor_query_count()
+    }
+
     pub(crate) fn update_window_metrics(
         &self,
         content_origin: (f32, f32),
@@ -336,7 +355,11 @@ impl UiContext {
             if let Some(win_ref) = state.window_ref.clone()
                 && !state.controller.hidden
             {
-                window::sync_geometry_from_window(&win_ref, &mut ui.geometry);
+                window::sync_geometry_from_window(
+                    &win_ref,
+                    &mut state.geometry_tracker,
+                    &mut ui.geometry,
+                );
             }
             ui.overlay_background = taprelay_ui::overlay_background_rgb(ui.dark);
             ui.overlay_foreground = taprelay_ui::overlay_foreground_rgb(ui.dark);
@@ -459,7 +482,11 @@ impl UiContext {
             if let Some(win_ref) = state.window_ref.clone()
                 && !state.controller.hidden
             {
-                window::sync_geometry_from_window(&win_ref, &mut ui.geometry);
+                window::sync_geometry_from_window(
+                    &win_ref,
+                    &mut state.geometry_tracker,
+                    &mut ui.geometry,
+                );
             }
             state.controller.runtime.consume_ui_input();
 

@@ -24,6 +24,17 @@ impl Controller {
         id: FunctionId,
         groups: std::collections::BTreeSet<String>,
     ) -> Result<()> {
+        let current = self
+            .runtime
+            .config
+            .foreground_app_rules
+            .assignments
+            .get(&id)
+            .cloned()
+            .unwrap_or_default();
+        if current == groups {
+            return Ok(());
+        }
         let mut rules = self.runtime.config.foreground_app_rules.clone();
         if groups.is_empty() {
             rules.assignments.remove(&id);

@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::{config::Config, presenter::action::Action};
-use nsh_core::Checked;
+use nsh_core::{Checked, platform::Os};
 use taprelay_core::{foreground_app::ForegroundAppGroup, function::FunctionId};
 
 use super::support::{
@@ -385,4 +385,328 @@ fn scope_combobox_refreshes_labels_without_recreating_state() {
             .handle
             .read(|controller, _| controller.runtime.busy())
     );
+}
+
+#[test]
+fn scope_picker_arrow_key_navigation_selects_multi_selects_deselects_and_restores_focus() {
+    let mut session = open_scopes_page(900.0, 500.0);
+    let tracker = attach_focus_tracker(&mut session);
+    let trigger_id = session
+        .app
+        .screen()
+        .press_target("id:scope-media.play-pause")
+        .unwrap()
+        .expect("scope trigger button must exist");
+
+    session.app.press("id:scope-media.play-pause").unwrap();
+    assert_eq!(
+        session
+            .app
+            .screen()
+            .accessibility(Some("id:scope-media.play-pause"))
+            .unwrap()
+            .unwrap()
+            .expanded,
+        Some(true)
+    );
+
+    // Down -> All apps, Down -> Games, Enter -> selects and saves Games.
+    session.app.press_key("down").unwrap();
+    session.app.press_key("down").unwrap();
+    let games_node = session
+        .app
+        .screen()
+        .press_target("role:menuitemcheckbox[Games]")
+        .unwrap()
+        .expect("Games option must be mounted");
+    assert_eq!(
+        focused_node(&session, &tracker),
+        Some(games_node),
+        "visible focus must land on Games after Down, Down"
+    );
+
+    session.app.press_key("enter").unwrap();
+    session.settle();
+    assert_eq!(
+        session
+            .app
+            .screen()
+            .accessibility(Some("role:menuitemcheckbox[Games]"))
+            .unwrap()
+            .unwrap()
+            .checked,
+        Some(Checked::True)
+    );
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert_eq!(
+        saved.foreground_app_rules.assignments.get(&FUNCTION),
+        Some(&BTreeSet::from(["games".to_owned()]))
+    );
+
+    // Continue multi-selecting Work via keyboard without reopening the menu.
+    session.app.press_key("down").unwrap();
+    session.app.press_key("down").unwrap();
+    session.app.press_key("enter").unwrap();
+    session.settle();
+    assert_eq!(
+        session
+            .app
+            .screen()
+            .accessibility(Some("role:menuitemcheckbox[Work]"))
+            .unwrap()
+            .unwrap()
+            .checked,
+        Some(Checked::True)
+    );
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert_eq!(
+        saved.foreground_app_rules.assignments.get(&FUNCTION),
+        Some(&BTreeSet::from(["games".to_owned(), "work".to_owned()]))
+    );
+
+    // Wrap around to All apps with Down + Enter.
+    session.app.press_key("down").unwrap();
+    session.app.press_key("enter").unwrap();
+    session.settle();
+    let all_apps = session.handle.read(|c, _| c.tr("common.all_apps"));
+    let all_apps_selector = format!("role:menuitemcheckbox[{all_apps}]");
+    assert_eq!(
+        session
+            .app
+            .screen()
+            .accessibility(Some(&all_apps_selector))
+            .unwrap()
+            .unwrap()
+            .checked,
+        Some(Checked::True)
+    );
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert!(
+        !saved
+            .foreground_app_rules
+            .assignments
+            .contains_key(&FUNCTION)
+    );
+
+    // Select Games, then deselect Games with Enter to fall back to All apps.
+    session.app.press_key("down").unwrap();
+    session.app.press_key("enter").unwrap();
+    session.settle();
+    assert_eq!(
+        session.handle.read(|c, _| {
+            c.runtime
+                .config
+                .foreground_app_rules
+                .assignments
+                .get(&FUNCTION)
+                .cloned()
+        }),
+        Some(BTreeSet::from(["games".to_owned()]))
+    );
+
+    session.app.press_key("enter").unwrap();
+    session.settle();
+    assert_eq!(
+        session
+            .app
+            .screen()
+            .accessibility(Some(&all_apps_selector))
+            .unwrap()
+            .unwrap()
+            .checked,
+        Some(Checked::True)
+    );
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert!(
+        !saved
+            .foreground_app_rules
+            .assignments
+            .contains_key(&FUNCTION)
+    );
+
+    // Escape closes the popup and immediately restores focus to the trigger.
+    session.app.press_key("escape").unwrap();
+    session.settle();
+    assert_eq!(
+        session
+            .app
+            .screen()
+            .accessibility(Some("id:scope-media.play-pause"))
+            .unwrap()
+            .unwrap()
+            .expanded,
+        Some(false)
+    );
+    assert_eq!(focused_node(&session, &tracker), Some(trigger_id));
+}
+
+#[test]
+fn escape_returns_to_the_scope_trigger_during_and_after_saving() {
+    for os in [Os::Windows, Os::MacOs] {
+        for pending in [true, false] {
+            let mut session = open_scopes_page(900.0, 500.0);
+            session
+                .app
+                .set_environment("os", |env| env.os = os)
+                .unwrap();
+            session.handle.with(|ctx| ctx.set_auto_pump(false));
+            session.app.press("id:scope-media.play-pause").unwrap();
+            for key in ["down", "down", "enter"] {
+                session.app.press_key(key).unwrap();
+            }
+            if !pending {
+                session.settle();
+            }
+            assert_eq!(
+                session
+                    .handle
+                    .read(|c, _| c.runtime.saving_function_scope(FUNCTION)),
+                pending
+            );
+            session.app.press_key("escape").unwrap();
+            assert!(
+                !session
+                    .app
+                    .screen()
+                    .matches("role:menuitemcheckbox[Games]")
+                    .unwrap()
+            );
+            session.handle.with(|ctx| ctx.set_auto_pump(true));
+            session.settle();
+            session.app.press_key("enter").unwrap();
+            assert_eq!(
+                session
+                    .app
+                    .screen()
+                    .accessibility(Some("id:scope-media.play-pause"))
+                    .unwrap()
+                    .unwrap()
+                    .expanded,
+                Some(true),
+                "Enter after Escape must reopen the scope menu ({os:?}, pending={pending})"
+            );
+        }
+    }
+}
+
+#[test]
+fn finishing_a_scope_save_does_not_steal_focus_after_escape_and_tab() {
+    let mut session = open_scopes_page(900.0, 500.0);
+    let tracker = attach_focus_tracker(&mut session);
+    session.handle.with(|ctx| ctx.set_auto_pump(false));
+    session.app.press("id:scope-media.play-pause").unwrap();
+    session.app.press("role:menuitemcheckbox[Games]").unwrap();
+    session.app.press_key("escape").unwrap();
+    session.app.press_key("tab").unwrap();
+    let next = focused_node(&session, &tracker).expect("Tab should focus the next control");
+    session.handle.with(|ctx| ctx.set_auto_pump(true));
+    session.settle();
+    assert!(tracker.lock().unwrap().ring_nodes.contains(&next));
+}
+
+#[test]
+fn clicking_another_scope_while_saving_leaves_the_keyboard_in_the_new_menu() {
+    let mut session = open_scopes_page(900.0, 500.0);
+    session.handle.with(|ctx| ctx.set_auto_pump(false));
+    session.app.press("id:scope-media.previous").unwrap();
+    session.app.press("role:menuitemcheckbox[Work]").unwrap();
+    session.app.press("id:scope-media.play-pause").unwrap();
+    session.app.press_key("down").unwrap();
+    session.app.press_key("down").unwrap();
+    session.handle.with(|ctx| ctx.set_auto_pump(true));
+    session.settle();
+    session.app.press_key("enter").unwrap();
+    session.settle();
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    let scopes = saved.foreground_app_rules.assignments;
+    assert_eq!(scopes[&FUNCTION], BTreeSet::from(["games".to_owned()]));
+    assert_eq!(
+        scopes[&FunctionId::MediaPrevious],
+        BTreeSet::from(["work".to_owned()])
+    );
+}
+
+#[test]
+fn open_scope_popover_protects_against_second_selection_while_saving_and_skips_noop_writes() {
+    let mut session = open_scopes_page(900.0, 500.0);
+    session.handle.with(|ctx| ctx.set_auto_pump(false));
+
+    session.app.press("id:scope-media.play-pause").unwrap();
+    session.app.press("role:menuitemcheckbox[Games]").unwrap();
+    session.app.settle();
+
+    assert!(
+        session.handle.read(|c, ui| {
+            c.runtime.saving_function_scope(FUNCTION) && ui.groups.error.is_empty()
+        })
+    );
+    assert!(
+        !session
+            .app
+            .screen()
+            .enabled("role:menuitemcheckbox[Work]")
+            .unwrap(),
+        "options inside the open scope popup must be disabled while that function is saving"
+    );
+    assert!(
+        session
+            .app
+            .screen()
+            .enabled("id:scope-media.previous")
+            .unwrap()
+    );
+
+    // Attempting to activate another option while saving must not error or desync UI from disk.
+    let _ = session.app.press("role:menuitemcheckbox[Work]");
+    session.app.settle();
+    let (ui_error, selected_ui) = session.handle.with(|ctx| {
+        (
+            ctx.ui.get_untracked().groups.error,
+            ctx.scope_assignments
+                .get_untracked()
+                .get(&FUNCTION)
+                .cloned()
+                .unwrap_or_default(),
+        )
+    });
+    assert!(
+        ui_error.is_empty(),
+        "expected no busy error, got {ui_error:?}"
+    );
+    assert_eq!(selected_ui, BTreeSet::from(["games".to_owned()]));
+    assert!(!session.app.screen().matches("id:bindings-error").unwrap());
+
+    // Finish saving, then continue multi-selecting Work cleanly.
+    session.handle.with(|ctx| ctx.set_auto_pump(true));
+    session.settle();
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert_eq!(
+        saved.foreground_app_rules.assignments.get(&FUNCTION),
+        Some(&BTreeSet::from(["games".to_owned()]))
+    );
+
+    session.app.press("role:menuitemcheckbox[Work]").unwrap();
+    session.settle();
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert_eq!(
+        saved.foreground_app_rules.assignments.get(&FUNCTION),
+        Some(&BTreeSet::from(["games".to_owned(), "work".to_owned()]))
+    );
+
+    // Restoring All apps and clicking All apps again must not trigger a redundant disk write.
+    let all_apps = session.handle.read(|c, _| c.tr("common.all_apps"));
+    let all_apps_selector = format!("role:menuitemcheckbox[{all_apps}]");
+    session.app.press(&all_apps_selector).unwrap();
+    session.settle();
+
+    session.handle.with(|ctx| ctx.set_auto_pump(false));
+    session.app.press(&all_apps_selector).unwrap();
+    session.app.settle();
+    assert!(
+        !session
+            .handle
+            .read(|c, _| c.runtime.saving_function_scope(FUNCTION) || c.runtime.busy()),
+        "selecting unchanged All apps must not enqueue a redundant save"
+    );
+    session.handle.with(|ctx| ctx.set_auto_pump(true));
 }

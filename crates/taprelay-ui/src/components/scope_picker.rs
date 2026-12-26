@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, rc::Rc};
 
-use nsh_base::{button, popover};
-use nsh_core::{Checked, prelude::*};
+use nsh_base::{MenuEvent, MenuPresentation, OpenChangeReason, button, menu, menu_item};
+use nsh_core::prelude::*;
 
 use crate::{
     components::{IntoCollectionProp, tag::Tag},
@@ -155,6 +155,7 @@ impl IntoElement for ScopePicker {
     fn into_element(self) -> AnyElement {
         let options_memo = computed(move || self.options.get());
         let selected = self.selected;
+        let disabled_memo = computed(move || self.disabled.get());
         let normalized = computed(move || normalize_scope_selection(&selected.get()));
         let visible_limit = self.visible_limit;
         let overflow_formatter = self.overflow_formatter;
@@ -188,9 +189,10 @@ impl IntoElement for ScopePicker {
                 .join(", ")
         });
 
+        let trigger_ref = element_ref();
         let mut trigger_btn = button()
-            .disabled(self.disabled)
-            .has_popup(true)
+            .element_ref(&trigger_ref)
+            .disabled(disabled_memo)
             .accessibility_label(move || {
                 let summary = trigger_summary.get();
                 Some(match a11y_memo {
@@ -260,10 +262,41 @@ impl IntoElement for ScopePicker {
             );
 
         let popup_min_w = self.popup_min_width;
-        let pop = popover()
+        let group_ref = element_ref();
+        let waiting_for_trigger = signal(false);
+        let selected_item = stored(None::<ElementRef>);
+        effect(move || {
+            if disabled_memo.get() {
+                return;
+            }
+            if waiting_for_trigger.get_untracked() {
+                waiting_for_trigger.set(false);
+                trigger_ref.focus();
+            } else if let Some(item) = selected_item.replace(None) {
+                item.focus();
+            }
+        });
+        let pop = menu()
+            .presentation(MenuPresentation::Popover)
             .placement(Placement::Bottom)
             .align(Align::Start)
             .offset(px(4.0))
+            .on_open_change(move |ev: &MenuEvent| {
+                let MenuEvent::OpenChange(false, reason) = ev else {
+                    return;
+                };
+                selected_item.replace(None);
+                if *reason != OpenChangeReason::Cancel {
+                    return;
+                }
+                if disabled_memo.get_untracked() {
+                    // Hold the tab stop here until the trigger is enabled, unless focus moves on.
+                    waiting_for_trigger.set(true);
+                    group_ref.focus();
+                } else {
+                    trigger_ref.focus();
+                }
+            })
             .popup_style(move |s| {
                 s.min_w(popup_min_w)
                     .max_h(rems(16.0))
@@ -275,87 +308,82 @@ impl IntoElement for ScopePicker {
                     .shadow_lg()
             })
             .trigger(trigger_btn)
-            .child({
-                scroll()
-                    .max_h(rems(15.25))
-                    .child(view().w_full().gap(px(2.0)).child(each(
-                        move || options_memo.get(),
-                        |opt| opt.id.clone(),
-                        move |opt_sig, _| {
-                            let opt = opt_sig.get_untracked();
-                            let opt_id = opt.id.clone();
-                            let opt_id_check = opt.id.clone();
-                            let is_checked = computed(move || {
-                                normalized.with(|n| n.contains(opt_id_check.as_ref()))
-                            });
-                            let label_memo = computed(move || opt_sig.with(|o| o.label.clone()));
-                            let on_change = on_change.clone();
-                            let item_fg = adaptive_color(|p| p.popover_foreground);
-                            let item_ref = element_ref();
-                            button()
-                                .element_ref(&item_ref)
-                                .role(Some(AccessibilityRole::MenuItemCheckbox))
-                                .accessibility_label(move || Some(label_memo.get()))
-                                .accessibility_state(move || AccessibilityState {
-                                    checked: Some(if is_checked.get() {
-                                        Checked::True
-                                    } else {
-                                        Checked::False
-                                    }),
-                                    ..AccessibilityState::default()
-                                })
-                                .w_full()
-                                .flex_row()
-                                .items_center()
-                                .gap(rems(0.5))
-                                .px(rems(0.5))
-                                .py(rems(0.375))
-                                .rounded(px(RADIUS_SM_PT))
-                                .cursor_pointer()
-                                .select_none()
-                                .bg(move || {
-                                    if is_checked.get() {
-                                        adaptive_color(|p| p.accent.opacity(0.45))
-                                    } else {
-                                        AdaptiveColor::TRANSPARENT
-                                    }
-                                })
-                                .hover(|s| s.bg(adaptive_color(|p| p.accent)))
-                                .focus_visible(|s| {
-                                    s.ring(px(2.0)).ring_color(adaptive_color(|p| p.ring))
-                                })
-                                .on_press(move || {
-                                    // Keep focus inside the popup after a pointer click so Escape restores focus to the trigger.
-                                    item_ref.focus();
-                                    let current = normalized.get_untracked();
-                                    let next = toggle_scope_selection(&current, opt_id.as_ref());
-                                    if let Some(cb) = &on_change {
-                                        cb(&next);
-                                    }
-                                })
-                                .child(
-                                    view()
-                                        .size(rems(0.875))
-                                        .items_center()
-                                        .justify_center()
-                                        .child(when(is_checked, move || {
-                                            icon(IconName::Check)
-                                                .small()
-                                                .color(adaptive_color(|p| p.primary))
-                                        })),
-                                )
-                                .child(
-                                    text(move || label_memo.get())
-                                        .flex_1()
-                                        .text_size(CONTROL_SMALL)
-                                        .text_color(item_fg)
-                                        .truncate(),
-                                )
-                        },
-                    )))
-            });
+            .child(each(
+                move || options_memo.get(),
+                |opt| opt.id.clone(),
+                move |opt_sig, _| {
+                    let opt = opt_sig.get_untracked();
+                    let opt_id = opt.id.clone();
+                    let opt_id_check = opt.id.clone();
+                    let is_checked =
+                        computed(move || normalized.with(|n| n.contains(opt_id_check.as_ref())));
+                    let label_memo = computed(move || opt_sig.with(|o| o.label.clone()));
+                    let on_change = on_change.clone();
+                    let item_fg = adaptive_color(|p| p.popover_foreground);
+                    let item_ref = element_ref();
+                    menu_item()
+                        .element_ref(&item_ref)
+                        .close_on_select(false)
+                        .checked(move || Some(is_checked.get()))
+                        .disabled(disabled_memo)
+                        .accessibility_label(move || Some(label_memo.get()))
+                        .indicator_style(|s| s.size(rems(0.875)).items_center().justify_center())
+                        .indicator(when(is_checked, move || {
+                            icon(IconName::Check)
+                                .small()
+                                .color(adaptive_color(|p| p.primary))
+                        }))
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .gap(rems(0.5))
+                        .px(rems(0.5))
+                        .py(rems(0.375))
+                        .rounded(px(RADIUS_SM_PT))
+                        .cursor_pointer()
+                        .select_none()
+                        .bg(move || {
+                            if is_checked.get() {
+                                adaptive_color(|p| p.accent.opacity(0.45))
+                            } else {
+                                AdaptiveColor::TRANSPARENT
+                            }
+                        })
+                        .hover(|s| s.bg(adaptive_color(|p| p.accent)))
+                        .focus(|s| s.bg(adaptive_color(|p| p.accent)))
+                        .focus_visible(|s| s.ring(px(2.0)).ring_color(adaptive_color(|p| p.ring)))
+                        .disabled_style(|s| s.opacity(0.5))
+                        .on_select(move || {
+                            if disabled_memo.get_untracked() {
+                                return;
+                            }
+                            item_ref.focus();
+                            let current = normalized.get_untracked();
+                            let next = toggle_scope_selection(&current, opt_id.as_ref());
+                            if next == current {
+                                return;
+                            }
+                            if let Some(cb) = &on_change {
+                                selected_item.replace(Some(item_ref));
+                                cb(&next);
+                            }
+                        })
+                        .child(
+                            text(move || label_memo.get())
+                                .flex_1()
+                                .text_size(CONTROL_SMALL)
+                                .text_color(item_fg)
+                                .truncate(),
+                        )
+                },
+            ));
 
         let mut group = view()
+            .element_ref(&group_ref)
+            .focusable(waiting_for_trigger)
+            .on_blur(move || waiting_for_trigger.set(false))
+            .rounded(px(RADIUS_MD_PT))
+            .focus_visible(|s| s.ring(px(2.0)).ring_color(adaptive_color(|p| p.ring)))
             .role(AccessibilityRole::Group)
             .optional_label(move || a11y_memo.map(|l| l.get()))
             .child(pop);

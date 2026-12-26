@@ -629,8 +629,14 @@ fn render_scope_cell(
                 .test_id(group_tid)
                 .trigger_test_id(trigger_tid)
                 .on_change(move |next: &BTreeSet<String>| {
+                    if disabled.get_untracked() {
+                        return;
+                    }
                     let groups: BTreeSet<String> =
                         next.iter().filter(|id| !id.is_empty()).cloned().collect();
+                    if selected.get_untracked() == groups {
+                        return;
+                    }
                     ctx_change.dispatch(UiCommand::Scope(func_id, groups));
                 })
         })

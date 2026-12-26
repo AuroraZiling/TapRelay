@@ -230,7 +230,6 @@ type TrayUpdate = (u8, String, bool, [String; 4]);
 
 struct DesktopSnapshot {
     foreground_is_ours: AtomicBool,
-    mica_active: AtomicBool,
     system_dark: AtomicBool,
     system_locale: Mutex<Option<String>>,
     login_status: Mutex<LoginStatus>,
@@ -252,7 +251,6 @@ impl DesktopSnapshot {
     fn refresh_on_ui_thread(&self, host: Option<&UiThreadHost>) {
         self.foreground_is_ours
             .store(foreground_is_ours(), Ordering::Release);
-        self.mica_active.store(mica_active(), Ordering::Release);
         self.system_dark.store(system_dark(), Ordering::Release);
         *self.system_locale.lock().unwrap_or_else(|e| e.into_inner()) = system_locale_id();
         *self.login_status.lock().unwrap_or_else(|e| e.into_inner()) = login_status();
@@ -387,7 +385,6 @@ impl DesktopProxy {
 
         let snapshot = Arc::new(DesktopSnapshot {
             foreground_is_ours: AtomicBool::new(initial_foreground),
-            mica_active: AtomicBool::new(mica_active()),
             system_dark: AtomicBool::new(system_dark()),
             system_locale: Mutex::new(system_locale_id()),
             login_status: Mutex::new(login_status()),
@@ -528,19 +525,7 @@ impl DesktopProxy {
     }
 
     pub fn mica_active(&self) -> bool {
-        #[cfg(windows)]
-        {
-            let active = mica_active();
-            self.inner
-                .snapshot
-                .mica_active
-                .store(active, Ordering::Release);
-            active
-        }
-        #[cfg(not(windows))]
-        {
-            self.inner.snapshot.mica_active.load(Ordering::Acquire)
-        }
+        mica_active()
     }
 
     pub fn system_dark(&self) -> bool {

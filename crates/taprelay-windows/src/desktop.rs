@@ -28,6 +28,7 @@ use windows::{
 };
 static EVENTS: Mutex<VecDeque<DesktopEvent>> = Mutex::new(VecDeque::new());
 static SETTING_GENERATION: AtomicU64 = AtomicU64::new(0);
+static MICA: MicaState = MicaState(Mutex::new(None));
 const ACTIVATE: u32 = WM_APP + 71;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DesktopEvent {
@@ -88,11 +89,15 @@ pub fn activate_existing() -> bool {
     }
     false
 }
+fn is_resume(wp: WPARAM) -> bool {
+    wp.0 == PBT_APMRESUMEAUTOMATIC as usize || wp.0 == PBT_APMRESUMESUSPEND as usize
+}
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    MICA.on_message(msg, wp, probe_mica);
     unsafe {
         match msg {
             ACTIVATE => emit(DesktopEvent::Show),
-            WM_POWERBROADCAST if wp.0 == 18 || wp.0 == 7 => emit(DesktopEvent::Resume),
+            WM_POWERBROADCAST if is_resume(wp) => emit(DesktopEvent::Resume),
             WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
                 SETTING_GENERATION.fetch_add(1, Ordering::Release);
                 return DefWindowProcW(hwnd, msg, wp, lp);
@@ -405,9 +410,33 @@ fn mica_active_for(build: u32, transparency: bool, high_contrast: bool) -> bool 
     build >= 22621 && transparency && !high_contrast
 }
 
-pub fn mica_active() -> bool {
+struct MicaState(Mutex<Option<bool>>);
+
+impl MicaState {
+    fn on_message(&self, msg: u32, wp: WPARAM, probe: impl FnOnce() -> bool) {
+        let next = match msg {
+            WM_CREATE | WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => Some(probe()),
+            WM_POWERBROADCAST if is_resume(wp) => Some(probe()),
+            WM_NCDESTROY => None,
+            _ => return,
+        };
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = next;
+    }
+
+    fn active(&self, probe: impl FnOnce() -> bool) -> bool {
+        let active = *self.0.lock().unwrap_or_else(|e| e.into_inner());
+        active.unwrap_or_else(probe)
+    }
+}
+
+fn probe_mica() -> bool {
     mica_active_for(os_build(), transparency_enabled(), high_contrast_enabled())
 }
+
+pub fn mica_active() -> bool {
+    MICA.active(probe_mica)
+}
+
 pub fn system_locale_id() -> Option<String> {
     unsafe {
         // LOCALE_NAME_MAX_LENGTH, which GetUserDefaultLocaleName never exceeds.
@@ -621,6 +650,32 @@ mod tests {
         assert_eq!(click(TRAY_ID, Left, Down), None);
         assert_eq!(click(TRAY_ID, Right, Up), None);
         assert_eq!(click("another-icon", Left, Up), None);
+    }
+
+    #[test]
+    fn mica_tracks_system_changes_without_polling_while_the_desktop_is_alive() {
+        let state = MicaState(Mutex::new(None));
+        assert!(!state.active(|| false));
+        state.on_message(WM_CREATE, WPARAM(0), || true);
+        let unexpected_probe = || -> bool { panic!("idle reads must use the desktop snapshot") };
+        for _ in 0..20 {
+            state.on_message(WM_TIMER, WPARAM(0), unexpected_probe);
+            assert!(state.active(unexpected_probe));
+        }
+        state.on_message(WM_SETTINGCHANGE, WPARAM(0), || false);
+        assert!(!state.active(unexpected_probe));
+        state.on_message(WM_SYSCOLORCHANGE, WPARAM(0), || true);
+        assert!(state.active(unexpected_probe));
+        state.on_message(WM_THEMECHANGED, WPARAM(0), || false);
+        assert!(!state.active(unexpected_probe));
+        state.on_message(
+            WM_POWERBROADCAST,
+            WPARAM(PBT_APMRESUMEAUTOMATIC as usize),
+            || true,
+        );
+        assert!(state.active(unexpected_probe));
+        state.on_message(WM_NCDESTROY, WPARAM(0), unexpected_probe);
+        assert!(!state.active(|| false));
     }
 
     #[test]

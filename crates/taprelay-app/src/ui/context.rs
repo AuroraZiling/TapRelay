@@ -198,7 +198,6 @@ impl UiContext {
         initial_ui.overlay_foreground = taprelay_ui::overlay_foreground_rgb(initial_ui.dark);
 
         let sidebar_collapsed = controller.runtime.config.options.sidebar_collapsed;
-        let mica = controller.mica_active();
         let is_recording = controller.recording();
         let initial_scopes = controller
             .runtime
@@ -216,7 +215,7 @@ impl UiContext {
             scope_assignments: signal(initial_scopes),
             icon_revision: signal(initial_icon_revision),
             sidebar_collapsed: signal(sidebar_collapsed),
-            mica_active: signal(mica),
+            mica_active: signal(false),
             viewport_width: signal(initial_width),
             active_dialog: signal(initial_dialog),
             ripples: taprelay_ui::RippleController::new(),

@@ -1,5 +1,6 @@
 use super::*;
-use crate::presenter::presentation::{ForegroundAppGroupRow, ForegroundAppRow};
+use crate::presenter::presentation::{ForegroundAppGroupRow, ForegroundAppRow, input};
+use std::collections::BTreeSet;
 use taprelay_core::foreground_app::{ForegroundAppRules, executable_identity};
 mod draft;
 mod icons;
@@ -141,30 +142,33 @@ impl Controller {
                     rules.groups.contains_key(value),
                     self.tr(keys::GROUPS_INVALID)
                 );
-                let mut names = rules
-                    .assignments
-                    .iter()
-                    .filter(|(_, groups)| groups.contains(value))
-                    .map(|(id, _)| self.tr(function::function_definition(*id).name_key))
+                let changes = self
+                    .group_bindings(value)
+                    .map(|(name, scopes)| {
+                        let remaining = scopes
+                            .iter()
+                            .filter(|id| *id != value)
+                            .map(|id| rules.groups[id].name.as_str())
+                            .collect::<Vec<_>>();
+                        let scope = if remaining.is_empty() {
+                            self.tr(keys::COMMON_ALL_APPS)
+                        } else {
+                            rust_i18n::t!(
+                                keys::GROUPS_DELETE_REMAINING,
+                                locale = self.locale(),
+                                groups = remaining.join(" / ")
+                            )
+                            .into_owned()
+                        };
+                        format!("{name} → {scope}")
+                    })
                     .collect::<Vec<_>>();
-                names.extend(
-                    self.runtime
-                        .config
-                        .custom_mappings
-                        .iter()
-                        .filter(|mapping| mapping.groups.contains(value))
-                        .map(|mapping| mapping.name.clone()),
-                );
-                if names.is_empty() {
+                if changes.is_empty() {
                     return self.delete_group(ui, value);
                 }
                 ui.groups.selected_id = value.into();
                 ui.groups.selected_name = rules.groups[value].name.clone();
-                ui.groups.deletion_warning = format!(
-                    "{}\n{}",
-                    self.tr(keys::GROUPS_DELETE_WARNING),
-                    names.join(" / ")
-                );
+                ui.groups.deletion_warning = changes.join("\n");
                 self.group_draft = None;
                 self.open_group_view(ui, true);
             }
@@ -353,6 +357,44 @@ impl Controller {
         ui.groups.foreground_apps = foreground_apps;
     }
 
+    fn group_bindings<'a>(
+        &'a self,
+        group: &'a str,
+    ) -> impl Iterator<Item = (String, &'a BTreeSet<String>)> {
+        let config = &self.runtime.config;
+        let functions = config
+            .foreground_app_rules
+            .assignments
+            .iter()
+            .filter(move |(_, scopes)| scopes.contains(group))
+            .map(|(id, scopes)| {
+                let function = &config.functions[id];
+                let name = self.tr(function::function_definition(*id).name_key);
+                (name, &function.shortcuts, function.enabled, scopes)
+            });
+        let mappings = config
+            .custom_mappings
+            .iter()
+            .filter(move |mapping| mapping.groups.contains(group))
+            .map(|m| (m.name.clone(), &m.shortcuts, m.enabled, &m.groups));
+        functions
+            .chain(mappings)
+            .map(|(mut name, shortcuts, enabled, scopes)| {
+                let keys = shortcuts
+                    .iter()
+                    .map(|s| input::shortcut_labels(self.locale(), s).join("+"))
+                    .collect::<Vec<_>>()
+                    .join(" / ");
+                if !keys.is_empty() && !name.starts_with(&format!("{keys} → ")) {
+                    name.push_str(&format!(" ({keys})"));
+                }
+                if !enabled {
+                    name.push_str(&format!(" · {}", self.tr(keys::GROUPS_DISABLED)));
+                }
+                (name, scopes)
+            })
+    }
+
     pub fn sync_foreground_app_groups(&self, ui: &mut Presentation) {
         self.sync_scope_choices(ui);
         let rows = self
@@ -364,6 +406,11 @@ impl Controller {
             .map(|(id, group)| ForegroundAppGroupRow {
                 id: id.clone(),
                 name: group.name.clone(),
+                bindings: self
+                    .group_bindings(id)
+                    .map(|(label, _)| label)
+                    .collect::<Vec<_>>()
+                    .join("  /  "),
                 count: group.foreground_apps.len() as i32,
                 count_label: rust_i18n::t!(
                     keys::GROUPS_COUNT,

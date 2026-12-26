@@ -7,8 +7,9 @@ use crate::presenter::presentation::ForegroundAppGroupRow;
 use nsh_base::{TooltipElement, tooltip};
 use nsh_core::prelude::*;
 use taprelay_ui::{
-    ActionAlert, Button, Card, IconName, PageScroll, RADIUS_SM_PT, adaptive_color,
-    typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_COMPACT},
+    ActionAlert, Button, Card, IconName, PageScroll, RADIUS_SM_PT, adaptive_color, empty_state,
+    icon,
+    typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_COMPACT, DESCRIPTION_SMALL},
 };
 
 use crate::ui::context::{UiCommand, UiContext};
@@ -39,17 +40,65 @@ fn render_groups_list(ctx: &UiContext) -> AnyElement {
     let ui = ctx.ui;
     let has_error = computed(move || ui.with(|u| !u.groups.error.is_empty()));
     let groups_memo = computed(move || ui.with(|u| u.groups.groups.clone()));
-    let busy_memo = computed(move || ui.with(|u| u.groups.busy));
+    let empty = computed(move || groups_memo.with(Vec::is_empty));
+    let ctx_rows = ctx.clone();
+    let ctx_empty = ctx.clone();
+    view()
+        .flex_1()
+        .w_full()
+        .min_h(px(0.0))
+        .gap(rems(1.0))
+        .child(when(has_error, move || {
+            ActionAlert::error(move || SharedString::from(ui.with(|u| u.groups.error.clone())))
+                .test_id("groups-error")
+        }))
+        .child(
+            PageScroll::new()
+                .padding(px(0.0))
+                .gap(px(0.0))
+                .test_id("groups")
+                .child(
+                    when(empty, move || {
+                        let title = ctx_empty.clone();
+                        let hint = ctx_empty.clone();
+                        empty_state()
+                            .child(
+                                icon(IconName::AppWindow)
+                                    .size(rems(1.5))
+                                    .color(adaptive_color(|p| p.muted_foreground)),
+                            )
+                            .child(
+                                text(move || SharedString::from(title.tr("groups.empty")))
+                                    .test_id("groups-empty")
+                                    .text_size(BODY_SMALL)
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(adaptive_color(|p| p.foreground)),
+                            )
+                            .child(
+                                text(move || SharedString::from(hint.tr("groups.empty_help")))
+                                    .text_size(DESCRIPTION)
+                                    .text_color(adaptive_color(|p| p.muted_foreground)),
+                            )
+                    })
+                    .otherwise(move || render_group_rows(&ctx_rows, groups_memo)),
+                ),
+        )
+        .into_element()
+}
 
+fn render_group_rows(ctx: &UiContext, groups_memo: Memo<Vec<ForegroundAppGroupRow>>) -> Card {
+    let ui = ctx.ui;
+    let busy_memo = computed(move || ui.with(|u| u.groups.busy));
     let ctx_row = ctx.clone();
-    let rows = view().w_full().gap(rems(0.5)).child(each(
+    let rows = each(
         groups_memo,
         |row: &ForegroundAppGroupRow| row.id.clone(),
-        move |row, _index| {
+        move |row, index| {
             let id = row.with_untracked(|r| r.id.clone());
             let edit_id = format!("group-edit-{id}");
             let delete_id = format!("group-delete-{id}");
             let card_id = format!("group-{id}");
+            let usage_id = format!("group-bindings-{id}");
 
             let edit_ref = element_ref();
             ctx_row.register_element(edit_id.clone(), edit_ref);
@@ -84,7 +133,7 @@ fn render_groups_list(ctx: &UiContext) -> AnyElement {
             let edit_focus_id = edit_id.clone();
             let id_for_edit = id.clone();
 
-            let edit_button = Button::secondary()
+            let edit_button = Button::ghost()
                 .test_id(edit_id)
                 .element_ref(&edit_ref)
                 .icon(IconName::Pencil)
@@ -116,7 +165,7 @@ fn render_groups_list(ctx: &UiContext) -> AnyElement {
             let ctx_del_cmd = ctx_row.clone();
             let id_for_del = id;
 
-            let delete_button = Button::danger()
+            let delete_button = Button::ghost()
                 .test_id(delete_id)
                 .icon(IconName::Trash)
                 .optional_accessibility_label(move || {
@@ -137,55 +186,89 @@ fn render_groups_list(ctx: &UiContext) -> AnyElement {
                     ctx_del_cmd.dispatch(UiCommand::Group("request-delete", id_for_del.clone()));
                 });
 
-            Card::new()
-                .test_id(card_id)
-                .with_style(|v| v.flex_row().items_center().gap(rems(0.75)))
+            let ctx_usage = ctx_row.clone();
+            let usage = computed(move || {
+                row.with(|r| {
+                    if r.bindings.is_empty() {
+                        SharedString::from(ctx_usage.tr("groups.unused"))
+                    } else {
+                        SharedString::from(r.bindings.clone())
+                    }
+                })
+            });
+            view()
+                .test_id(&card_id)
+                .w_full()
+                .flex_row()
+                .items_center()
+                .gap(rems(0.5))
+                .py(rems(0.75))
+                .border_t(move || px(if index.get() == 0 { 0.0 } else { 1.0 }))
+                .border_color(adaptive_color(|p| p.border))
                 .child(
                     view()
                         .flex_1()
                         .min_w(px(0.0))
-                        .gap(rems(0.3125))
+                        .gap(rems(0.25))
                         .child(
-                            text(move || SharedString::from(row.with(|r| r.name.clone())))
-                                .text_size(BODY_SMALL)
-                                .text_color(adaptive_color(|p| p.foreground))
-                                .truncate(),
+                            view()
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .gap(rems(0.5))
+                                .child(
+                                    text(move || SharedString::from(row.with(|r| r.name.clone())))
+                                        .text_size(BODY_SMALL)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(adaptive_color(|p| p.foreground))
+                                        .truncate(),
+                                )
+                                .child(
+                                    text(move || {
+                                        SharedString::from(row.with(|r| r.count_label.clone()))
+                                    })
+                                    .flex_shrink_0()
+                                    .text_size(DESCRIPTION_COMPACT)
+                                    .text_color(adaptive_color(|p| p.muted_foreground)),
+                                ),
                         )
                         .child(
                             text(move || summary_memo.get())
-                                .text_size(DESCRIPTION_COMPACT)
+                                .tooltip(reactive_tooltip(summary_memo))
+                                .text_size(DESCRIPTION_SMALL)
                                 .text_color(adaptive_color(|p| p.muted_foreground))
                                 .truncate(),
+                        )
+                        .child(
+                            view()
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .gap(rems(0.375))
+                                .child(
+                                    icon(IconName::Keyboard)
+                                        .size(rems(0.875))
+                                        .color(adaptive_color(|p| p.muted_foreground)),
+                                )
+                                .child(
+                                    text(usage)
+                                        .test_id(&usage_id)
+                                        .tooltip(reactive_tooltip(usage))
+                                        .text_size(DESCRIPTION_SMALL)
+                                        .text_color(adaptive_color(|p| p.foreground))
+                                        .truncate(),
+                                ),
                         ),
-                )
-                .child(
-                    text(move || SharedString::from(row.with(|r| r.count_label.clone())))
-                        .flex_shrink_0()
-                        .text_size(DESCRIPTION)
-                        .text_color(adaptive_color(|p| p.muted_foreground)),
                 )
                 .child(edit_button)
                 .child(delete_button)
         },
-    ));
-
-    view()
-        .flex_1()
-        .w_full()
-        .min_h(px(0.0))
-        .gap(rems(1.0))
-        .child(when(has_error, move || {
-            ActionAlert::error(move || SharedString::from(ui.with(|u| u.groups.error.clone())))
-                .test_id("groups-error")
-        }))
-        .child(
-            PageScroll::new()
-                .padding(px(0.0))
-                .gap(rems(0.5))
-                .test_id("groups")
-                .child(rows),
-        )
-        .into_element()
+    );
+    Card::new()
+        .padding(px(0.0))
+        .gap(px(0.0))
+        .with_style(|v| v.px(rems(0.875)))
+        .child(rows)
 }
 
 pub(super) fn reactive_tooltip(content: impl IntoReactive<SharedString>) -> TooltipElement {

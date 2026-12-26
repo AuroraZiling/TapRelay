@@ -1,5 +1,8 @@
 use nsh_core::prelude::*;
-use taprelay_ui::{ActionAlert, Button, ModalCard, adaptive_color, typography::BODY_SMALL};
+use taprelay_ui::{
+    ActionAlert, Button, ModalCard, adaptive_color, taprelay_scrollbar_theme,
+    typography::BODY_SMALL,
+};
 
 use crate::ui::context::{UiCommand, UiContext};
 
@@ -24,6 +27,7 @@ pub fn group_delete_dialog_modal(ctx: &UiContext) -> ModalCard {
     let ctx_del_a11y = ctx.clone();
     let ctx_del_cmd = ctx.clone();
     let ctx_esc = ctx.clone();
+    let ctx_scope = ctx.clone();
 
     let footer = view()
         .flex_row()
@@ -69,8 +73,10 @@ pub fn group_delete_dialog_modal(ctx: &UiContext) -> ModalCard {
 
     ModalCard::new()
         .test_id("group-delete-dialog")
-        .width(rems(28.0))
+        .alert_dialog()
+        .width(rems(32.0))
         .title(move || dialog_title.get())
+        .description(move || SharedString::from(ctx_scope.tr("groups.delete_warning")))
         .accessibility_label(move || dialog_title.get())
         .close_on_backdrop_press(false)
         .close_on_escape(not_saving)
@@ -84,11 +90,23 @@ pub fn group_delete_dialog_modal(ctx: &UiContext) -> ModalCard {
                 .w_full()
                 .gap(rems(0.75))
                 .child(
-                    text(move || {
-                        SharedString::from(ui.with(|u| u.groups.deletion_warning.clone()))
-                    })
-                    .text_size(BODY_SMALL)
-                    .text_color(adaptive_color(|p| p.foreground)),
+                    scroll()
+                        .w_full()
+                        .max_h(move || px(window().height.0 * 0.35))
+                        .scrollbar(taprelay_scrollbar_theme(false))
+                        .child(
+                            view().w_full().pr(rems(0.75)).child(
+                                text(move || {
+                                    SharedString::from(
+                                        ui.with(|u| u.groups.deletion_warning.clone()),
+                                    )
+                                })
+                                .test_id("group-delete-effects")
+                                .text_size(BODY_SMALL)
+                                .line_height(nsh_core::LineHeight::Multiple(1.6))
+                                .text_color(adaptive_color(|p| p.foreground)),
+                            ),
+                        ),
                 )
                 .child(when(has_form_error, move || {
                     ActionAlert::error(move || {

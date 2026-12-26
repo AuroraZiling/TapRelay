@@ -37,7 +37,7 @@ fn check_used_group_delete(mapping: bool) {
         "work".into(),
         ForegroundAppGroup {
             name: "Work".into(),
-            foreground_apps: vec!["editor.exe".into()],
+            foreground_apps: vec![r"C:\Apps\editor.exe".into()],
         },
     );
     if mapping {
@@ -63,6 +63,16 @@ fn check_used_group_delete(mapping: bool) {
     session.settle();
     session.app.press("id:0-2").unwrap();
     session.settle();
+    if mapping {
+        let usage = session
+            .app
+            .screen()
+            .match_texts("id:group-bindings-work")
+            .unwrap()
+            .join(" ");
+        assert!(usage.contains("Speed") && usage.contains("F8"));
+        assert!(usage.contains(&session.handle.with(|ctx| ctx.tr("groups.disabled"))));
+    }
     session.app.press("id:group-delete-work").unwrap();
 
     let (confirming_delete, warning) = session.handle.read(|_, ui| {
@@ -72,6 +82,17 @@ fn check_used_group_delete(mapping: bool) {
         )
     });
     assert!(confirming_delete);
+    let all_apps = session.handle.with(|ctx| ctx.tr("common.all_apps"));
+    assert!(warning.contains(&all_apps));
+    assert!(
+        session
+            .app
+            .screen()
+            .match_texts("id:group-delete-effects")
+            .unwrap()
+            .join(" ")
+            .contains(&all_apps)
+    );
     assert!(
         session
             .app
@@ -119,6 +140,65 @@ fn deleting_a_group_used_by_a_function_requires_confirmation() {
 #[test]
 fn deleting_a_group_used_by_a_disabled_mapping_requires_confirmation() {
     check_used_group_delete(true);
+}
+
+#[test]
+fn group_deletion_distinguishes_global_shortcuts_from_those_keeping_a_scope() {
+    let mut config = Config::default();
+    for name in ["Office", "Games"] {
+        config.foreground_app_rules.groups.insert(
+            name.to_owned(),
+            ForegroundAppGroup {
+                name: name.to_owned(),
+                foreground_apps: vec![format!(r"C:\Apps\{name}.exe")],
+            },
+        );
+    }
+    for (id, key, scopes) in [
+        (FunctionId::MediaMute, 0x75, vec!["Office"]),
+        (FunctionId::MediaNext, 0x76, vec!["Office", "Games"]),
+    ] {
+        let binding = config.functions.get_mut(&id).unwrap();
+        binding.enabled = true;
+        binding.shortcuts = vec![Shortcut::keyboard(Default::default(), key)];
+        config
+            .foreground_app_rules
+            .assignments
+            .insert(id, scopes.into_iter().map(String::from).collect());
+    }
+    let mut session = open_with_config(900., 500., config, None);
+    session.settle();
+    session.app.press("id:0-2").unwrap();
+    session.settle();
+    session.app.press("id:group-delete-Office").unwrap();
+    let all = session.handle.with(|ctx| ctx.tr("common.all_apps"));
+    let changes = session
+        .app
+        .screen()
+        .match_texts("id:group-delete-effects")
+        .unwrap()
+        .join("\n");
+    assert!(
+        changes
+            .lines()
+            .any(|line| line.contains("F6") && line.contains(&all))
+    );
+    assert!(
+        changes
+            .lines()
+            .any(|line| line.contains("F7") && line.contains("Games") && !line.contains(&all))
+    );
+    session.app.press("id:dialog-delete").unwrap();
+    session.settle();
+    let scopes = Config::load(&session.path().join("config.json"))
+        .unwrap()
+        .foreground_app_rules
+        .assignments;
+    assert!(!scopes.contains_key(&FunctionId::MediaMute));
+    assert_eq!(
+        scopes[&FunctionId::MediaNext],
+        ["Games".to_owned()].into_iter().collect()
+    );
 }
 
 #[test]
@@ -396,10 +476,15 @@ fn creates_selects_removes_and_deletes_an_application_group_through_controls() {
     let app_row_selector = format!("id:group-app-{running_path}");
     session.app.press(&app_row_selector).unwrap();
     assert!(!session.app.screen().matches(&app_row_selector).unwrap());
+    let running_empty = session.handle.with(|ctx| ctx.tr("groups.running_empty"));
+    assert!(session.app.screen().shows(&running_empty));
 
     session.app.press("id:group-tab-selected").unwrap();
+    assert!(!session.app.screen().matches("id:group-apps-empty").unwrap());
     assert!(session.app.screen().matches(&app_row_selector).unwrap());
     session.app.press(&app_row_selector).unwrap();
+    let selected_empty = session.handle.with(|ctx| ctx.tr("groups.no_apps"));
+    assert!(session.app.screen().shows(&selected_empty));
     assert!(
         session
             .handle
@@ -422,6 +507,7 @@ fn creates_selects_removes_and_deletes_an_application_group_through_controls() {
     session.settle();
 
     assert!(!session.app.screen().matches(&delete_selector).unwrap());
+    assert!(session.app.screen().matches("id:groups-empty").unwrap());
     let saved = Config::load(&session.path().join("config.json")).unwrap();
     assert!(saved.foreground_app_rules.groups.is_empty());
 }

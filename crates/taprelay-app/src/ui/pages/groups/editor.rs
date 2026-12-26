@@ -2,8 +2,11 @@ use crate::presenter::presentation::ForegroundAppRow;
 use nsh_base::{input, tab, tabs};
 use nsh_core::{LiveRegion, geometry::Axis, prelude::*};
 use taprelay_ui::{
-    ActionAlert, Button, Card, IconName, PageScroll, RADIUS_MD_PT, adaptive_color, icon,
-    typography::{BODY_SMALL, CONTROL_SMALL, DESCRIPTION, DESCRIPTION_COMPACT},
+    ActionAlert, Button, Card, IconName, PageScroll, RADIUS_MD_PT, adaptive_color, empty_state,
+    icon,
+    typography::{
+        BODY_SMALL, CONTROL_LINE_HEIGHT, CONTROL_SMALL, DESCRIPTION, DESCRIPTION_COMPACT,
+    },
 };
 
 use super::reactive_tooltip;
@@ -24,7 +27,7 @@ pub fn render_group_editor(ctx: &UiContext) -> AnyElement {
     });
     let name_a11y = computed({
         let ctx = ctx.clone();
-        move || SharedString::from(ctx.tr("common.description"))
+        move || SharedString::from(ctx.tr("groups.name"))
     });
 
     let name_input_ref = element_ref();
@@ -82,7 +85,7 @@ pub fn render_group_editor(ctx: &UiContext) -> AnyElement {
         .items_center()
         .gap(rems(1.0))
         .child(
-            text(move || SharedString::from(ctx_desc.tr("common.description")))
+            text(move || SharedString::from(ctx_desc.tr("groups.name")))
                 .flex_shrink_0()
                 .text_size(BODY_SMALL)
                 .text_color(adaptive_color(|p| p.foreground)),
@@ -97,7 +100,8 @@ pub fn render_group_editor(ctx: &UiContext) -> AnyElement {
     let tab_bar = tabs()
         .test_id("group-tabs")
         .orientation(Some(Axis::Horizontal))
-        .w_full()
+        .flex_1()
+        .min_w(px(0.0))
         .flex_row()
         .items_center()
         .border_b_1()
@@ -120,6 +124,7 @@ pub fn render_group_editor(ctx: &UiContext) -> AnyElement {
                 .cursor_pointer()
                 .select_none()
                 .hover(|s| s.bg(adaptive_color(|p| p.accent.opacity(0.4))))
+                .active(|s| s.bg(adaptive_color(|p| p.accent)))
                 .focus_visible(|s| {
                     s.ring(px(2.0))
                         .ring_color(adaptive_color(|p| p.ring))
@@ -138,6 +143,7 @@ pub fn render_group_editor(ctx: &UiContext) -> AnyElement {
                         ))
                     })
                     .text_size(CONTROL_SMALL)
+                    .line_height(CONTROL_LINE_HEIGHT)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(move || {
                         if selected_tab.get() {
@@ -161,6 +167,7 @@ pub fn render_group_editor(ctx: &UiContext) -> AnyElement {
                 .cursor_pointer()
                 .select_none()
                 .hover(|s| s.bg(adaptive_color(|p| p.accent.opacity(0.4))))
+                .active(|s| s.bg(adaptive_color(|p| p.accent)))
                 .focus_visible(|s| {
                     s.ring(px(2.0))
                         .ring_color(adaptive_color(|p| p.ring))
@@ -173,6 +180,7 @@ pub fn render_group_editor(ctx: &UiContext) -> AnyElement {
                 .child(
                     text(move || SharedString::from(ctx_tab_run_lbl.tr("groups.running")))
                         .text_size(CONTROL_SMALL)
+                        .line_height(CONTROL_LINE_HEIGHT)
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(move || {
                             if choosing_running.get() {
@@ -185,58 +193,49 @@ pub fn render_group_editor(ctx: &UiContext) -> AnyElement {
         );
 
     let ctx_toolbar = ctx.clone();
-    let running_toolbar = when(choosing_running, move || {
-        let ctx_help = ctx_toolbar.clone();
-        let ctx_ref_a11y = ctx_toolbar.clone();
-        let ctx_ref_tip = ctx_toolbar.clone();
-        let ctx_ref_cmd = ctx_toolbar.clone();
-        let ctx_brw_lbl = ctx_toolbar.clone();
-        let ctx_brw_a11y = ctx_toolbar.clone();
-        let ctx_brw_cmd = ctx_toolbar.clone();
-
-        view()
-            .w_full()
-            .flex_row()
-            .items_center()
-            .gap(rems(0.5))
-            .child(
-                text(move || SharedString::from(ctx_help.tr("groups.running_help")))
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .text_size(DESCRIPTION)
-                    .text_color(adaptive_color(|p| p.muted_foreground)),
-            )
-            .child(
-                Button::ghost()
-                    .test_id("group-refresh")
-                    .icon(IconName::RefreshCw)
-                    .optional_accessibility_label(move || {
-                        Some(SharedString::from(ctx_ref_a11y.tr("groups.refresh")))
-                    })
-                    .with_style(move |b| {
-                        let ctx_t = ctx_ref_tip.clone();
-                        b.tooltip(reactive_tooltip(move || {
-                            SharedString::from(ctx_t.tr("groups.refresh"))
-                        }))
-                    })
-                    .disabled(busy)
-                    .on_press(move || {
-                        ctx_ref_cmd.dispatch(UiCommand::Group("running", String::new()));
-                    }),
-            )
-            .child(
-                Button::secondary()
-                    .test_id("group-browse")
-                    .label(move || SharedString::from(ctx_brw_lbl.tr("groups.browse")))
-                    .optional_accessibility_label(move || {
-                        Some(SharedString::from(ctx_brw_a11y.tr("groups.browse")))
-                    })
-                    .disabled(busy)
-                    .on_press(move || {
-                        ctx_brw_cmd.dispatch(UiCommand::Group("browse", String::new()));
-                    }),
-            )
-    });
+    let ctx_brw_lbl = ctx.clone();
+    let ctx_brw_a11y = ctx.clone();
+    let ctx_brw_cmd = ctx.clone();
+    let toolbar = view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .gap(rems(0.5))
+        .child(tab_bar)
+        .child(when(choosing_running, move || {
+            let ctx_ref_a11y = ctx_toolbar.clone();
+            let ctx_ref_tip = ctx_toolbar.clone();
+            let ctx_ref_cmd = ctx_toolbar.clone();
+            Button::ghost()
+                .test_id("group-refresh")
+                .icon(IconName::RefreshCw)
+                .optional_accessibility_label(move || {
+                    Some(SharedString::from(ctx_ref_a11y.tr("groups.refresh")))
+                })
+                .with_style(move |b| {
+                    let ctx_t = ctx_ref_tip.clone();
+                    b.tooltip(reactive_tooltip(move || {
+                        SharedString::from(ctx_t.tr("groups.refresh"))
+                    }))
+                })
+                .disabled(busy)
+                .on_press(move || {
+                    ctx_ref_cmd.dispatch(UiCommand::Group("running", String::new()));
+                })
+        }))
+        .child(
+            Button::secondary()
+                .test_id("group-browse")
+                .icon(IconName::FolderOpen)
+                .label(move || SharedString::from(ctx_brw_lbl.tr("groups.browse")))
+                .optional_accessibility_label(move || {
+                    Some(SharedString::from(ctx_brw_a11y.tr("groups.browse")))
+                })
+                .disabled(busy)
+                .on_press(move || {
+                    ctx_brw_cmd.dispatch(UiCommand::Group("browse", String::new()));
+                }),
+        );
 
     let active_apps = computed(move || {
         ui.with(|u| {
@@ -258,29 +257,30 @@ pub fn render_group_editor(ctx: &UiContext) -> AnyElement {
     let ctx_empty = ctx.clone();
     let ctx_rows = ctx.clone();
 
-    let rows_list = view()
-        .w_full()
-        .gap(rems(0.25))
-        .child(when(apps_empty, move || {
-            let ctx_e = ctx_empty.clone();
+    let rows_list = when(apps_empty, move || {
+        let ctx = ctx_empty.clone();
+        empty_state().child(
             text(move || {
                 let key = if choosing_running.get() {
                     "groups.running_empty"
                 } else {
                     "groups.no_apps"
                 };
-                SharedString::from(ctx_e.tr(key))
+                SharedString::from(ctx.tr(key))
             })
             .test_id("group-apps-empty")
             .text_size(DESCRIPTION)
-            .text_color(adaptive_color(|p| p.muted_foreground))
-        }))
-        .child(each(
+            .text_color(adaptive_color(|p| p.muted_foreground)),
+        )
+    })
+    .otherwise(move || {
+        let ctx_rows = ctx_rows.clone();
+        let rows = each(
             active_apps,
             |(is_running, app): &(bool, ForegroundAppRow)| {
                 format!("{}:{}", if *is_running { "r" } else { "s" }, app.path)
             },
-            move |entry, _index| {
+            move |entry, index| {
                 let (is_running, path) =
                     entry.with_untracked(|(is_run, app)| (*is_run, app.path.clone()));
 
@@ -388,22 +388,26 @@ pub fn render_group_editor(ctx: &UiContext) -> AnyElement {
                         ctx_btn_cmd.dispatch(UiCommand::Group(command_verb, path_for_cmd.clone()));
                     });
 
-                Card::new()
-                    .test_id(row_id)
-                    .padding(px(0.0))
-                    .gap(px(0.0))
-                    .with_style(|v| {
-                        v.flex_row()
-                            .items_center()
-                            .gap(rems(0.75))
-                            .px(rems(0.75))
-                            .py(rems(0.5))
-                    })
+                view()
+                    .test_id(&row_id)
+                    .w_full()
+                    .border_t(move || px(if index.get() == 0 { 0.0 } else { 1.0 }))
+                    .border_color(adaptive_color(|p| p.border))
+                    .flex_row()
+                    .items_center()
+                    .gap(rems(0.75))
+                    .py(rems(0.5))
                     .child(icon_box)
                     .child(details)
                     .child(action_button)
             },
-        ));
+        );
+        Card::new()
+            .padding(px(0.0))
+            .gap(px(0.0))
+            .with_style(|v| v.px(rems(0.75)))
+            .child(rows)
+    });
 
     let ctx_save_lbl = ctx.clone();
     let ctx_save_a11y = ctx.clone();
@@ -462,10 +466,9 @@ pub fn render_group_editor(ctx: &UiContext) -> AnyElement {
         .flex_1()
         .w_full()
         .min_h(px(0.0))
-        .gap(rems(1.0))
+        .gap(rems(0.75))
         .child(name_row)
-        .child(tab_bar)
-        .child(running_toolbar)
+        .child(toolbar)
         .child(
             PageScroll::new()
                 .padding(px(0.0))

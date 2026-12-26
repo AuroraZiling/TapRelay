@@ -351,11 +351,7 @@ impl UiContext {
                         #[cfg(target_os = "macos")]
                         DesktopEvent::Close => Action::Close,
                         #[cfg(target_os = "macos")]
-                        DesktopEvent::Settings => {
-                            ui.mode = 2;
-                            ui.page = 3;
-                            Action::Show
-                        }
+                        DesktopEvent::Settings => Action::ShowSettings,
                     };
                     if let Err(error) = state.controller.action(&mut ui, action, "") {
                         state.controller.command_error(&error);

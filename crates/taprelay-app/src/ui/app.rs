@@ -293,7 +293,7 @@ impl Component for App {
 
         on_quit_request({
             let ctx = ctx.clone();
-            move || super::window::shutdown_and_quit(&ctx)
+            move || ctx.dispatch(UiCommand::App(Action::Quit, String::new()))
         });
 
         on_app_quit({

@@ -20,8 +20,12 @@ use crate::{
 use nsh_core::prelude::*;
 use nsh_engine::{Clock, EngineConfig, Idiom, Os};
 use nsh_testing::Headless;
+use taprelay_core::{
+    function::{ModifierSet, PrimaryInput, Shortcut},
+    mapping::{CustomMapping, MappingOutput},
+};
 
-use super::support::{TempConfigDir, open, open_with_config};
+use super::support::{TempConfigDir, TestSession, open, open_with_config};
 
 fn wait_for_quit(app: &mut Headless) {
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -32,6 +36,232 @@ fn wait_for_quit(app: &mut Headless) {
         }
         assert!(Instant::now() < deadline, "app did not quit");
         std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn config_with_saved_mapping(name: &str) -> Config {
+    let mut config = Config::default();
+    config.options.language = Language::from_name("en").unwrap();
+    config.options.notifications = false;
+    config.wizard.dismissed = true;
+    config.custom_mappings.push(CustomMapping {
+        id: 1,
+        name: name.to_owned(),
+        enabled: true,
+        shortcuts: vec![Shortcut::new(
+            ModifierSet::default(),
+            PrimaryInput::Keyboard { key: 0x70 },
+        )],
+        output: MappingOutput::Keyboard {
+            usage: 0x04,
+            modifiers: 0,
+        },
+        groups: Default::default(),
+    });
+    config
+}
+
+fn open_mapping_editor_with_dirty_name(name: &str, edited: &str) -> TestSession {
+    let config = config_with_saved_mapping(name);
+    let mut session = open_with_config(900., 500., config.clone(), None);
+    config.save(&session.path().join("config.json")).unwrap();
+    session.settle();
+
+    session.app.press("id:0-1").unwrap();
+    session.settle();
+    session.app.press("id:custom-mappings").unwrap();
+    session.app.press("id:mapping-edit-1").unwrap();
+    session.app.type_text("id:mapping-name", edited).unwrap();
+    session
+}
+
+#[test]
+fn settings_menu_stops_output_capture_and_guards_the_mapping_draft() {
+    let mut session = open_mapping_editor_with_dirty_name("Original", " Edited");
+    session.app.press("id:mapping-record-output").unwrap();
+    session.wait_until(|c, _| c.recording() && c.runtime.capture_cancel_rect().is_some());
+    let original = session.handle.read(|_, ui| ui.mapping.selected_output);
+    let settings = UiCommand::App(Action::ShowSettings, String::new());
+    session.handle.dispatch(settings.clone());
+    session.settle();
+    assert!(!session.handle.read(|c, _| c.recording()));
+    assert_eq!(
+        session.handle.read(|c, _| c.runtime.capture_cancel_rect()),
+        None
+    );
+    assert!(
+        session
+            .app
+            .screen()
+            .matches("id:mapping-leave-dialog")
+            .unwrap()
+    );
+    session.app.press("id:dialog-cancel").unwrap();
+    assert_eq!(
+        session.app.screen().input_text("id:mapping-name"),
+        Ok(Some("Original Edited"))
+    );
+    assert_eq!(
+        session.handle.read(|_, ui| ui.mapping.selected_output),
+        original
+    );
+
+    session.handle.dispatch(settings);
+    session.settle();
+    session.app.press("id:dialog-discard").unwrap();
+    session.settle();
+    assert!(session.app.screen().matches("id:settings").unwrap());
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert_eq!(saved.custom_mappings[0].name, "Original");
+}
+
+#[test]
+fn settings_menu_leaves_a_clean_editor_without_recording_the_next_click() {
+    let config = config_with_saved_mapping("Original");
+    let saved = config.custom_mappings.clone();
+    let mut session = open_with_config(900., 500., config, None);
+    session.app.press("id:0-1").unwrap();
+    session.settle();
+    session.app.press("id:custom-mappings").unwrap();
+    session.app.press("id:mapping-edit-1").unwrap();
+    session.app.press("id:mapping-record-output").unwrap();
+    session.wait_until(|c, _| c.recording() && c.runtime.capture_cancel_rect().is_some());
+
+    session
+        .handle
+        .dispatch(UiCommand::App(Action::ShowSettings, String::new()));
+    session.settle();
+    assert!(session.app.screen().matches("id:settings").unwrap());
+    assert!(!session.handle.read(|c, _| c.recording()));
+    assert_eq!(
+        session.handle.read(|c, _| c.runtime.capture_cancel_rect()),
+        None
+    );
+    let next_click = session.hook_center("id:theme-1");
+    session.click_at_hook_point(next_click);
+    assert!(session.handle.read(|c, _| c.mapping_draft.is_none()));
+    assert_eq!(
+        session
+            .handle
+            .read(|c, _| c.runtime.config.custom_mappings.clone()),
+        saved
+    );
+}
+
+#[test]
+fn unmounting_an_active_output_control_releases_its_cancel_region() {
+    let mut session = open_mapping_editor_with_dirty_name("Original", " Edited");
+    session.app.press("id:mapping-record-output").unwrap();
+    session.wait_until(|c, _| c.recording() && c.runtime.capture_cancel_rect().is_some());
+
+    session.handle.update(false, |_, ui| ui.mode = 0);
+    session.app.run_for(Duration::ZERO).unwrap();
+    assert!(
+        !session
+            .app
+            .screen()
+            .matches("id:mapping-cancel-output")
+            .unwrap()
+    );
+    assert_eq!(
+        session.handle.read(|c, _| c.runtime.capture_cancel_rect()),
+        None
+    );
+}
+
+#[test]
+fn quit_request_protects_unsaved_mapping_draft_across_keep_discard_and_save() {
+    // 1. Keep editing preserves the draft and does not quit or alter disk.
+    {
+        let mut session = open_mapping_editor_with_dirty_name("Original", " Edited");
+        session.app.quit_request().unwrap();
+        assert_eq!(session.app.screen().matches("id:dialog-cancel"), Ok(true));
+        assert!(!session.app.quit());
+
+        session.app.press("id:dialog-cancel").unwrap();
+        session.app.run_for(Duration::from_millis(50)).unwrap();
+        assert!(!session.app.quit());
+        assert_eq!(
+            session.app.screen().input_text("id:mapping-name"),
+            Ok(Some("Original Edited"))
+        );
+        let (stopped, has_draft) = session
+            .handle
+            .read(|c, _| (c.runtime.stopped(), c.mapping_draft.is_some()));
+        assert!(!stopped);
+        assert!(has_draft);
+        let disk = Config::load(&session.path().join("config.json")).unwrap();
+        assert_eq!(disk.custom_mappings[0].name, "Original");
+    }
+
+    // 2. Discard quits cleanly and keeps the previous saved mapping on disk.
+    {
+        let mut session = open_mapping_editor_with_dirty_name("Original", " Edited");
+        session.app.quit_request().unwrap();
+        assert_eq!(session.app.screen().matches("id:dialog-discard"), Ok(true));
+        assert!(!session.app.quit());
+
+        session.app.press("id:dialog-discard").unwrap();
+        wait_for_quit(&mut session.app);
+        let disk = Config::load(&session.path().join("config.json")).unwrap();
+        assert_eq!(disk.custom_mappings[0].name, "Original");
+    }
+
+    // 3. Save failure cancels quitting, preserves draft, and allows retry before quitting.
+    {
+        let mut session = open_mapping_editor_with_dirty_name("Original", " Saved");
+        let real_path = session.path().join("config.json");
+        let broken_path = session.path().join("missing-dir").join("config.json");
+        session.handle.update(false, move |controller, _| {
+            controller.path = broken_path;
+        });
+
+        session.app.quit_request().unwrap();
+        assert_eq!(session.app.screen().matches("id:dialog-save"), Ok(true));
+        session.app.press("id:dialog-save").unwrap();
+        session.settle();
+        session.app.run_for(Duration::from_millis(100)).unwrap();
+
+        assert!(!session.app.quit());
+        assert_eq!(
+            session.app.screen().matches("id:mapping-form-error"),
+            Ok(true)
+        );
+        assert_eq!(
+            session.app.screen().input_text("id:mapping-name"),
+            Ok(Some("Original Saved"))
+        );
+        let disk = Config::load(&real_path).unwrap();
+        assert_eq!(disk.custom_mappings[0].name, "Original");
+
+        let restore_path = real_path.clone();
+        session.handle.update(false, move |controller, _| {
+            controller.path = restore_path;
+        });
+        session.app.quit_request().unwrap();
+        assert_eq!(session.app.screen().matches("id:dialog-save"), Ok(true));
+        session.app.press("id:dialog-save").unwrap();
+        wait_for_quit(&mut session.app);
+
+        let disk = Config::load(&real_path).unwrap();
+        assert_eq!(disk.custom_mappings[0].name, "Original Saved");
+    }
+
+    // 4. Clean editor quits without prompting.
+    {
+        let config = config_with_saved_mapping("Original");
+        let mut session = open_with_config(900., 500., config.clone(), None);
+        config.save(&session.path().join("config.json")).unwrap();
+        session.settle();
+
+        session.app.press("id:0-1").unwrap();
+        session.settle();
+        session.app.press("id:custom-mappings").unwrap();
+        session.app.press("id:mapping-edit-1").unwrap();
+
+        session.app.quit_request().unwrap();
+        assert_eq!(session.app.screen().matches("id:dialog-cancel"), Ok(false));
+        wait_for_quit(&mut session.app);
     }
 }
 

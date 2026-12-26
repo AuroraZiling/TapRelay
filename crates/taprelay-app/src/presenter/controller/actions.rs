@@ -38,6 +38,7 @@ impl Controller {
             && !matches!(
                 name,
                 Action::Show
+                    | Action::ShowSettings
                     | Action::Close
                     | Action::Quit
                     | Action::Retry
@@ -94,8 +95,12 @@ impl Controller {
             Action::EditMapping => {
                 self.mapping_command(ui, "edit", value)?;
             }
-            Action::Show => {
+            Action::Show | Action::ShowSettings => {
                 self.show_window(ui)?;
+                if name == Action::ShowSettings && self.passed && self.fatal.is_none() {
+                    ui.mode = 2;
+                    return self.action(ui, Action::Navigate, "3");
+                }
             }
             Action::Close => {
                 if self.runtime.config.options.close_to_tray && self.fatal.is_none() {

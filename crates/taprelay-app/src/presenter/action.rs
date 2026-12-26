@@ -11,7 +11,7 @@ macro_rules! actions {
     }
 }
 actions! {
-    Show => "show", Close => "close", Quit => "quit",
+    Show => "show", ShowSettings => "show-settings", Close => "close", Quit => "quit",
     Navigate => "navigate",
     EditMapping => "edit-mapping",
     Listen => "listen", Test => "test", Refresh => "refresh", Retry => "retry",

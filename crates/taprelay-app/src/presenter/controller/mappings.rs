@@ -57,6 +57,9 @@ impl Controller {
         if self.mapping_dirty(ui) {
             self.mapping_navigation = next;
             ui.mapping.leave_open = true;
+            if self.hidden {
+                self.show_window(ui)?;
+            }
             return Ok(false);
         }
         self.mapping_close_editor(ui);

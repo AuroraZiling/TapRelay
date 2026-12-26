@@ -103,6 +103,7 @@ impl Controller {
         match command {
             "create" | "edit" => {
                 self.foreground_app_icons.borrow_mut().refresh();
+                #[cfg(target_os = "macos")]
                 if command == "edit" {
                     self.running_app_paths()?;
                 }
@@ -417,6 +418,35 @@ mod tests {
         presenter::controller::startup_tests::{controller, ready},
     };
     use std::sync::Arc;
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_discovers_running_apps_only_when_the_picker_opens() {
+        let (mut app, _dir) = controller(ready());
+        let proxy = DesktopProxy::new_for_test(Arc::new(|job| job()), || Ok(()), Arc::new(|_| {}));
+        app.desktop = Shell::Proxy(proxy.clone());
+        proxy.poll_system();
+        assert_eq!(proxy.running_apps_revision(), 0);
+
+        let mut ui = Presentation::default();
+        app.runtime.config.foreground_app_rules.groups.insert(
+            "work".into(),
+            taprelay_core::foreground_app::ForegroundAppGroup {
+                name: "Work".into(),
+                foreground_apps: Vec::new(),
+            },
+        );
+        app.group_command(&mut ui, "edit", "work").unwrap();
+        assert_eq!(proxy.running_apps_revision(), 0);
+        app.group_command(&mut ui, "running", "").unwrap();
+        assert_eq!(proxy.running_apps_revision(), 1);
+        assert_eq!(ui.groups.running.len(), proxy.cached_running_apps().len());
+
+        app.group_command(&mut ui, "cancel", "").unwrap();
+        app.group_command(&mut ui, "create", "").unwrap();
+        assert!(ui.groups.choosing_running);
+        assert_eq!(proxy.running_apps_revision(), 2);
+    }
 
     #[test]
     fn async_desktop_proxy_running_apps_refresh_merges_into_open_picker_on_sync() {

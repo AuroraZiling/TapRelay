@@ -384,12 +384,6 @@ impl DesktopProxy {
         let initial_foreground = foreground_is_ours();
         #[cfg(not(windows))]
         let initial_foreground = true;
-        #[cfg(windows)]
-        let initial_running = crate::platform::foreground_apps::running().unwrap_or_default();
-        #[cfg(not(windows))]
-        let initial_running = Vec::new();
-
-        let initial_running_revision = u64::from(!initial_running.is_empty());
 
         let snapshot = Arc::new(DesktopSnapshot {
             foreground_is_ours: AtomicBool::new(initial_foreground),
@@ -399,8 +393,8 @@ impl DesktopProxy {
             login_status: Mutex::new(login_status()),
             permissions: Mutex::new(permission_status()),
             notification_permission: Mutex::new(NotificationPermission::Unavailable),
-            running_apps: Mutex::new(initial_running),
-            running_apps_revision: AtomicU64::new(initial_running_revision),
+            running_apps: Mutex::new(Vec::new()),
+            running_apps_revision: AtomicU64::new(0),
             running_apps_refreshing: AtomicBool::new(false),
             pending_tray: Mutex::new(None),
             overlay_visible: AtomicBool::new(false),
@@ -443,6 +437,7 @@ impl DesktopProxy {
             {
                 tray.update(state, &tip, listening, labels);
             }
+            #[cfg(target_os = "macos")]
             if let Ok(apps) = crate::platform::foreground_apps::running() {
                 *init_snapshot
                     .running_apps

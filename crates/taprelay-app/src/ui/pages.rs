@@ -110,10 +110,26 @@ pub(crate) fn render_admin_alert(ctx: &UiContext) -> AnyElement {
             .into_element()
     } else {
         let ctx_a11y = ctx.clone();
-        ActionAlert::error(move || SharedString::from(ctx_msg.tr("permissions.warning")))
+        view()
             .test_id("admin-alert")
-            .action(
-                Button::ghost()
+            .flex_row()
+            .items_center()
+            .gap(rems(0.5))
+            .flex_shrink_0()
+            .child(
+                taprelay_ui::icon(IconName::Info)
+                    .size(rems(0.875))
+                    .color(adaptive_color(|p| p.muted_foreground)),
+            )
+            .child(
+                text(move || ctx_msg.tr("permissions.warning"))
+                    .text_size(taprelay_ui::typography::DESCRIPTION_SMALL)
+                    .text_color(adaptive_color(|p| p.muted_foreground))
+                    .flex_1(),
+            )
+            .child(
+                Button::link()
+                    .small()
                     .test_id("elevate")
                     .label(move || SharedString::from(ctx_btn_lbl.tr("permissions.restart.short")))
                     .optional_accessibility_label(move || {

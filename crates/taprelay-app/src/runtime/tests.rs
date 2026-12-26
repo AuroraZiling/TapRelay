@@ -738,6 +738,34 @@ fn capture_runtime() -> Runtime {
 }
 
 #[test]
+fn first_play_pause_recording_is_limited_to_an_empty_slot() {
+    let mut runtime = capture_runtime();
+    let id = FunctionId::MediaPlayPause;
+    let before = runtime.functions.clone();
+    assert!(
+        runtime
+            .apply_binding_command(BindingCommand::BeginFirstPlayPause)
+            .is_err()
+    );
+    assert_eq!(runtime.functions, before);
+    assert!(!runtime.recording());
+
+    runtime.remove_shortcut(id, 0).unwrap();
+    runtime.set_function_enabled(id, false).unwrap();
+    assert!(
+        runtime
+            .apply_binding_command(BindingCommand::BeginCapture(CaptureTarget { id, slot: 0 }))
+            .is_err()
+    );
+    assert!(!runtime.recording());
+    runtime
+        .apply_binding_command(BindingCommand::BeginFirstPlayPause)
+        .unwrap();
+    assert!(runtime.recording());
+    assert!(!runtime.functions[&id].enabled);
+}
+
+#[test]
 fn custom_capture_returns_a_draft_result_without_changing_live_bindings() {
     let mut runtime = capture_runtime();
     let functions = runtime.functions.clone();

@@ -4,10 +4,12 @@ use crate::{
     presenter::presentation::{FunctionBindingRow, GestureAction, ShortcutItem},
     runtime::commands::{BindingCommand, CaptureTarget},
 };
-use taprelay_core::function::FunctionId;
+use taprelay_core::function::{CategoryId, FunctionId, function_definition};
 use taprelay_ui::{
-    ActionAlert, CaptureButton, Card, IconName, PageScroll, ScopeOption, ScopePicker, Tag,
-    adaptive_color, icon, nsh_base::switch, nsh_core::prelude::*, typography::DESCRIPTION,
+    ActionAlert, CaptureButton, Card, PageScroll, ScopeOption, ScopePicker, adaptive_color,
+    nsh_core::prelude::*,
+    toggle_switch,
+    typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_SMALL},
 };
 
 use crate::ui::context::{UiCommand, UiContext};
@@ -33,48 +35,8 @@ pub fn render_bindings(ctx: &UiContext) -> AnyElement {
         let vw = ctx.viewport_width;
         move || vw.get() >= WIDE_BREAKPOINT_PT
     });
-    let scope_col_width = move || -> Length {
-        if wide.get() {
-            rems(16.0).into()
-        } else {
-            rems(10.0).into()
-        }
-    };
-
     let groups_error = computed(move || ui.with(|p| p.groups.error.clone()));
     let has_groups_error = computed(move || !groups_error.with(String::is_empty));
-
-    let ctx_h1 = ctx.clone();
-    let ctx_h2 = ctx.clone();
-    let ctx_h3 = ctx.clone();
-    let ctx_h4 = ctx.clone();
-    let header = view()
-        .w_full()
-        .flex_row()
-        .items_center()
-        .h(rems(1.75))
-        .px(rems(1.0))
-        .gap(rems(1.0))
-        .child(
-            caption(move || SharedString::from(ctx_h1.tr("common.enabled")))
-                .w(rems(2.25))
-                .flex_shrink_0(),
-        )
-        .child(
-            caption(move || SharedString::from(ctx_h2.tr("common.shortcut")))
-                .flex_1()
-                .min_w(px(0.0)),
-        )
-        .child(
-            caption(move || SharedString::from(ctx_h3.tr("common.function")))
-                .w(rems(15.0))
-                .flex_shrink_0(),
-        )
-        .child(
-            caption(move || SharedString::from(ctx_h4.tr("common.effective_scope")))
-                .w(scope_col_width)
-                .flex_shrink_0(),
-        );
 
     let scroll_ref = element_ref();
     let scroll_viewport: Rc<Cell<Option<Bounds<Points>>>> = Rc::new(Cell::new(None));
@@ -87,15 +49,6 @@ pub fn render_bindings(ctx: &UiContext) -> AnyElement {
             },
         );
     }
-
-    let rows_memo = computed(move || ui.with(|p| p.binding.rows.clone()));
-    let ctx_rows = ctx.clone();
-    let viewport_rows = scroll_viewport.clone();
-    let rows = view().w_full().gap(rems(0.5)).child(each(
-        rows_memo,
-        |row: &FunctionBindingRow| row.id.clone(),
-        move |row_sig, _index| render_binding_row(&ctx_rows, row_sig, wide, viewport_rows.clone()),
-    ));
 
     view()
         .flex_1()
@@ -117,12 +70,113 @@ pub fn render_bindings(ctx: &UiContext) -> AnyElement {
                     view()
                         .w_full()
                         .pr(rems(0.75))
-                        .gap(rems(0.5))
-                        .child(header)
-                        .child(rows),
+                        .gap(rems(1.0))
+                        .child(render_group(
+                            ctx,
+                            CategoryId::Media,
+                            wide,
+                            scroll_viewport.clone(),
+                        ))
+                        .child(render_group(ctx, CategoryId::App, wide, scroll_viewport)),
                 ),
         )
         .into_element()
+}
+
+fn render_group(
+    ctx: &UiContext,
+    category: CategoryId,
+    wide: Memo<bool>,
+    scroll_viewport: Rc<Cell<Option<Bounds<Points>>>>,
+) -> View {
+    let scope_col_width = move || -> Length {
+        if wide.get() {
+            rems(16.0).into()
+        } else {
+            rems(10.0).into()
+        }
+    };
+
+    let ctx_h1 = ctx.clone();
+    let ctx_h2 = ctx.clone();
+    let ctx_h3 = ctx.clone();
+    let title = match category {
+        CategoryId::Media => "bindings.media",
+        CategoryId::App => "bindings.app",
+    };
+    let ctx_h4 = ctx.clone();
+    let header = view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .h(rems(1.75))
+        .px(rems(1.0))
+        .gap(rems(1.25))
+        .child(
+            caption(move || SharedString::from(ctx_h1.tr("common.enabled")))
+                .w(rems(2.25))
+                .flex_shrink_0(),
+        )
+        .child(
+            text(move || SharedString::from(ctx_h3.tr(title)))
+                .role(AccessibilityRole::Header)
+                .accessibility_level(2u32)
+                .text_size(BODY_SMALL)
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(adaptive_color(|p| p.foreground))
+                .w(rems(11.5))
+                .flex_shrink_0(),
+        )
+        .child(
+            caption(move || SharedString::from(ctx_h2.tr("common.shortcut")))
+                .flex_1()
+                .min_w(px(0.0)),
+        )
+        .child(
+            caption(move || SharedString::from(ctx_h4.tr("common.effective_scope")))
+                .w(scope_col_width)
+                .flex_shrink_0(),
+        );
+
+    let ui = ctx.ui;
+    let rows = computed(move || {
+        ui.with(|p| {
+            p.binding
+                .rows
+                .iter()
+                .filter(|r| {
+                    FunctionId::from_stable_id(&r.id)
+                        .is_some_and(|id| function_definition(id).category == category)
+                })
+                .cloned()
+                .collect::<Vec<_>>()
+        })
+    });
+    let ctx_rows = ctx.clone();
+    view().w_full().gap(rems(0.5)).child(header).child(
+        Card::new()
+            .padding(px(0.0))
+            .gap(px(0.0))
+            .with_style(|v| v.px(rems(1.0)))
+            .child(each(
+                rows,
+                |row: &FunctionBindingRow| row.id.clone(),
+                move |row, index| {
+                    view()
+                        .w_full()
+                        .style_when(
+                            move || index.get() > 0,
+                            |s| s.border_t_1().border_color(adaptive_color(|p| p.border)),
+                        )
+                        .child(render_binding_row(
+                            &ctx_rows,
+                            row,
+                            wide,
+                            scroll_viewport.clone(),
+                        ))
+                },
+            )),
+    )
 }
 
 fn render_binding_row(
@@ -147,152 +201,50 @@ fn render_binding_row(
     let row_scope_label = computed(move || row_sig.with(|r| r.scope_label.clone()));
     let row_gestures = computed(move || row_sig.with(|r| r.gestures.clone()));
     let row_shortcuts = computed(move || row_sig.with(|r| r.shortcuts.clone()));
-    let shortcuts_len = computed(move || row_shortcuts.with(Vec::len));
-
     let row_busy = computed(move || recording_any.get() || groups_busy.get() || row_pending.get());
-
-    let id_for_cap = stable_id.clone();
-    let capturing_row = computed(move || ui.with(|p| p.binding.capture.function_id == id_for_cap));
-    let capture_slot = computed(move || ui.with(|p| p.binding.capture.slot));
-    let capture_text = computed(move || ui.with(|p| p.binding.capture.text.clone()));
-    let capture_error = computed(move || {
-        if capturing_row.get() {
-            ui.with(|p| p.binding.capture.error.clone())
-        } else {
-            String::new()
-        }
-    });
-    let has_capture_error = computed(move || !capture_error.with(String::is_empty));
-
-    let has_slot_0 = computed(move || shortcuts_len.get() >= 1);
-    let has_slot_1 = computed(move || shortcuts_len.get() >= 2);
-    let show_add_btn = computed(move || row_enabled.get() && shortcuts_len.get() < 2);
-    let show_unset = computed(move || !row_enabled.get() && shortcuts_len.get() == 0);
-
-    let ctx_s0 = ctx.clone();
-    let id_s0 = stable_id.clone();
-    let viewport_s0 = scroll_viewport.clone();
-    let slot_0_view = when(has_slot_0, move || {
-        render_existing_shortcut_chip(
-            &ctx_s0,
-            func_id,
-            &id_s0,
-            0,
-            row_shortcuts,
-            row_label,
-            row_enabled,
-            row_busy,
-            capturing_row,
-            capture_slot,
-            capture_text,
-            viewport_s0.clone(),
-        )
-    });
-
-    let ctx_s1 = ctx.clone();
-    let id_s1 = stable_id.clone();
-    let viewport_s1 = scroll_viewport.clone();
-    let slot_1_view = when(has_slot_1, move || {
-        render_existing_shortcut_chip(
-            &ctx_s1,
-            func_id,
-            &id_s1,
-            1,
-            row_shortcuts,
-            row_label,
-            row_enabled,
-            row_busy,
-            capturing_row,
-            capture_slot,
-            capture_text,
-            viewport_s1.clone(),
-        )
-    });
-
-    let ctx_add = ctx.clone();
-    let id_add = stable_id.clone();
-    let viewport_add = scroll_viewport.clone();
-    let add_view = when(show_add_btn, move || {
-        render_add_shortcut_chip(
-            &ctx_add,
-            func_id,
-            &id_add,
-            shortcuts_len,
-            row_label,
-            row_busy,
-            capturing_row,
-            capture_slot,
-            capture_text,
-            viewport_add.clone(),
-        )
-    });
-
-    let ctx_unset = ctx.clone();
-    let unset_view = when(show_unset, move || {
-        let ctx_inner = ctx_unset.clone();
-        caption(move || SharedString::from(ctx_inner.tr("shortcuts.unset"))).opacity(0.5)
-    });
-
-    let shortcuts_row = view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(rems(0.5))
-        .child(slot_0_view)
-        .child(slot_1_view)
-        .child(add_view)
-        .child(unset_view);
-
-    let shortcut_column = view()
-        .test_id(&format!("binding-shortcuts-{stable_id}"))
-        .flex_1()
-        .min_w(px(0.0))
-        .gap(rems(0.25))
-        .child(shortcuts_row)
-        .child(when(has_capture_error, move || {
-            ActionAlert::error(move || SharedString::from(capture_error.get()))
-                .test_id("binding-capture-error")
-        }));
+    let shortcut_column = render_shortcut_slots(
+        ctx,
+        func_id,
+        row_label,
+        row_enabled,
+        row_busy,
+        row_shortcuts,
+        scroll_viewport,
+    );
 
     let gestures_id = stable_id.clone();
     let gestures_column = view()
         .test_id(&format!("binding-function-{stable_id}"))
-        .w(rems(15.0))
+        .w(rems(11.5))
         .flex_shrink_0()
-        .gap(rems(0.25))
-        .style_when(move || !row_enabled.get(), |s| s.opacity(0.5))
         .child(dynamic(move || {
-            let list = row_gestures.get();
             let mut col = view().w_full().gap(rems(0.25));
-            for (idx, GestureAction { gesture, action }) in list.into_iter().enumerate() {
+            for (idx, GestureAction { gesture, action }) in
+                row_gestures.get().into_iter().enumerate()
+            {
+                let label = if idx == 0 {
+                    action
+                } else {
+                    format!("{gesture} · {action}")
+                };
                 col = col.child(
                     view()
                         .test_id(&format!("gesture-{gestures_id}-{idx}"))
-                        .flex_row()
-                        .items_center()
-                        .min_h(rems(1.5))
-                        .flex_shrink_0()
-                        .gap(rems(0.5))
                         .child(
-                            caption(SharedString::from(gesture))
-                                .w(rems(2.5))
-                                .flex_shrink_0(),
-                        )
-                        .child(
-                            icon(IconName::ArrowRight)
-                                .size(rems(1.0))
-                                .color(adaptive_color(|p| p.muted_foreground)),
-                        )
-                        .child(
-                            view()
+                            text(label)
                                 .test_id(&format!("gesture-badge-{gestures_id}-{idx}"))
-                                .min_w(px(0.0))
-                                .max_w_full()
-                                .child(
-                                    Tag::new()
-                                        .label(SharedString::from(action))
-                                        .max_w(rems(11.0)),
-                                ),
+                                .text_size(if idx == 0 {
+                                    BODY_SMALL
+                                } else {
+                                    DESCRIPTION_SMALL
+                                })
+                                .text_color(move || {
+                                    if idx == 0 && row_enabled.get() {
+                                        adaptive_color(|p| p.foreground)
+                                    } else {
+                                        adaptive_color(|p| p.muted_foreground)
+                                    }
+                                }),
                         ),
                 );
             }
@@ -335,20 +287,18 @@ fn render_binding_row(
         .test_id(&format!("binding-row-{stable_id}"))
         .w_full()
         .child(
-            Card::new()
-                .test_id(format!("binding-{stable_id}"))
-                .padding(rems(1.0))
-                .gap(rems(1.0))
-                .with_style(|v| {
-                    v.flex_row()
-                        .items_center()
-                        .min_w(px(0.0))
-                        .min_h(rems(4.0))
-                        .py(rems(0.5))
-                })
+            view()
+                .test_id(&format!("binding-{stable_id}"))
+                .w_full()
+                .flex_row()
+                .items_center()
+                .min_w(px(0.0))
+                .min_h(rems(4.0))
+                .py(rems(0.75))
+                .gap(rems(1.25))
                 .child(enabled_switch)
-                .child(shortcut_column)
                 .child(gestures_column)
+                .child(shortcut_column)
                 .child(
                     view()
                         .test_id(&format!("binding-scope-{stable_id}"))
@@ -357,6 +307,131 @@ fn render_binding_row(
                         .child(scope_cell),
                 ),
         )
+        .into_element()
+}
+
+pub(crate) fn render_shortcuts(ctx: &UiContext, id: FunctionId) -> AnyElement {
+    let ui = ctx.ui;
+    let row = computed(move || {
+        ui.with(|p| {
+            p.binding
+                .rows
+                .iter()
+                .find(|r| r.id == id.stable_id())
+                .cloned()
+                .unwrap_or_default()
+        })
+    });
+    let recording = ctx.recording;
+    let row_busy =
+        computed(move || recording.get() || row.with(|r| r.pending) || ui.with(|p| p.groups.busy));
+    render_shortcut_slots(
+        ctx,
+        id,
+        computed(move || row.with(|r| r.label.clone())),
+        computed(move || row.with(|r| r.enabled || r.shortcuts.is_empty())),
+        row_busy,
+        computed(move || row.with(|r| r.shortcuts.clone())),
+        Rc::new(Cell::new(None)),
+    )
+}
+
+fn render_shortcut_slots(
+    ctx: &UiContext,
+    func_id: FunctionId,
+    row_label: Memo<String>,
+    row_enabled: Memo<bool>,
+    row_busy: Memo<bool>,
+    row_shortcuts: Memo<Vec<ShortcutItem>>,
+    scroll_viewport: Rc<Cell<Option<Bounds<Points>>>>,
+) -> AnyElement {
+    let ui = ctx.ui;
+    let stable_id = func_id.stable_id();
+    let shortcuts_len = computed(move || row_shortcuts.with(Vec::len));
+    let capturing_row = computed(move || ui.with(|p| p.binding.capture.function_id == stable_id));
+    let capture_slot = computed(move || ui.with(|p| p.binding.capture.slot));
+    let capture_text = computed(move || ui.with(|p| p.binding.capture.text.clone()));
+    let capture_error = computed(move || {
+        if capturing_row.get() {
+            ui.with(|p| p.binding.capture.error.clone())
+        } else {
+            String::new()
+        }
+    });
+    let has_capture_error = computed(move || !capture_error.with(String::is_empty));
+
+    let show_add_btn = computed(move || row_enabled.get() && shortcuts_len.get() < 2);
+    let show_unset = computed(move || !row_enabled.get() && shortcuts_len.get() == 0);
+
+    let existing = |slot| {
+        let ctx = ctx.clone();
+        let viewport = scroll_viewport.clone();
+        when(
+            move || shortcuts_len.get() > slot,
+            move || {
+                render_existing_shortcut_chip(
+                    &ctx,
+                    func_id,
+                    stable_id,
+                    slot,
+                    row_shortcuts,
+                    row_label,
+                    row_enabled,
+                    row_busy,
+                    capturing_row,
+                    capture_slot,
+                    capture_text,
+                    viewport.clone(),
+                )
+            },
+        )
+    };
+
+    let ctx_add = ctx.clone();
+    let viewport_add = scroll_viewport.clone();
+    let add_view = when(show_add_btn, move || {
+        render_add_shortcut_chip(
+            &ctx_add,
+            func_id,
+            stable_id,
+            shortcuts_len,
+            row_label,
+            row_busy,
+            capturing_row,
+            capture_slot,
+            capture_text,
+            viewport_add.clone(),
+        )
+    });
+
+    let ctx_unset = ctx.clone();
+    let unset_view = when(show_unset, move || {
+        let ctx_inner = ctx_unset.clone();
+        caption("—")
+            .role(AccessibilityRole::Text)
+            .label(move || SharedString::from(ctx_inner.tr("shortcuts.unset")))
+    });
+
+    let shortcuts_row = view()
+        .flex_row()
+        .flex_wrap()
+        .items_center()
+        .gap(rems(0.5))
+        .child(existing(0))
+        .child(existing(1))
+        .child(add_view)
+        .child(unset_view);
+
+    view()
+        .test_id(&format!("binding-shortcuts-{stable_id}"))
+        .flex_1()
+        .min_w(px(0.0))
+        .gap(rems(0.25))
+        .child(shortcuts_row)
+        .child(when(has_capture_error, move || {
+            ActionAlert::error(move || SharedString::from(capture_error.get()))
+                .test_id("binding-capture-error")
+        }))
         .into_element()
 }
 
@@ -421,10 +496,22 @@ fn render_existing_shortcut_chip(
     let ctx_layout = ctx.clone();
     let cancel_tip = SharedString::from(ctx.tr("capture.cancel_shortcut"));
 
+    let ui = ctx.ui;
     CaptureButton::new(display_label)
         .width(Length::Auto)
         .recording(is_recording)
         .empty(false)
+        .keys(move || {
+            if is_recording.get() {
+                return ui.with(|u| u.capture_keys.clone());
+            }
+            row_shortcuts.with(|items| {
+                items
+                    .get(slot_idx)
+                    .map(|s| s.keys.clone())
+                    .unwrap_or_default()
+            })
+        })
         .disabled(disabled)
         .clearable(row_enabled)
         .accessibility_label(move || {
@@ -521,10 +608,13 @@ fn render_add_shortcut_chip(
     let ctx_layout = ctx.clone();
     let cancel_tip = SharedString::from(ctx.tr("capture.cancel_shortcut"));
 
+    let ui = ctx.ui;
     CaptureButton::new(display_label)
+        .keys(move || ui.with(|u| u.capture_keys.clone()))
         .width(Length::Auto)
         .recording(is_recording)
         .empty(move || !is_recording.get())
+        .compact_add(move || shortcuts_len.get() > 0)
         .disabled(row_busy)
         .clearable(false)
         .accessibility_label(move || {
@@ -538,9 +628,15 @@ fn render_add_shortcut_chip(
         .cancel_test_id(format!("capture-cancel-{stable_id}"))
         .on_press(move || {
             let slot = shortcuts_len.get_untracked();
-            ctx_press.dispatch(UiCommand::Binding(BindingCommand::BeginCapture(
-                CaptureTarget { id: func_id, slot },
-            )));
+            let command = if func_id == FunctionId::MediaPlayPause
+                && slot == 0
+                && ctx_press.ui.with_untracked(|u| u.mode == 1)
+            {
+                BindingCommand::BeginFirstPlayPause
+            } else {
+                BindingCommand::BeginCapture(CaptureTarget { id: func_id, slot })
+            };
+            ctx_press.dispatch(UiCommand::Binding(command));
         })
         .on_cancel(move || {
             ctx_cancel.dispatch(UiCommand::Binding(BindingCommand::CancelCapture));
@@ -651,44 +747,12 @@ pub(super) fn styled_switch(
     accessibility_label: impl Fn() -> Option<SharedString> + 'static,
     on_change: impl Fn(bool) + 'static,
 ) -> AnyElement {
-    switch()
+    toggle_switch()
         .checked(checked)
         .disabled(disabled)
         .accessibility_label(accessibility_label)
         .on_change(move |enabled: &bool| on_change(*enabled))
         .test_id(&id)
-        .flex_row()
-        .items_center()
-        .rounded_full()
-        .select_none()
-        .focus_visible(|s| {
-            s.ring(px(2.0))
-                .ring_color(adaptive_color(|p| p.ring))
-                .ring_offset(px(1.0))
-                .ring_offset_color(adaptive_color(|p| p.group_box))
-        })
-        .disabled_style(|s| s.opacity(0.5))
-        .track_style(|s| {
-            s.w(rems(2.25))
-                .h(rems(1.25))
-                .p(px(2.0))
-                .flex_row()
-                .items_center()
-                .rounded_full()
-                .bg(adaptive_color(|p| p.switch))
-                .checked(|c| c.bg(adaptive_color(|p| p.primary)))
-                .transition_colors()
-                .duration(150.0)
-        })
-        .thumb_style(|s| {
-            s.size(rems(1.0))
-                .rounded_full()
-                .bg(adaptive_color(|p| p.primary_foreground))
-                .shadow_sm()
-                .checked(|c| c.translate_x(rems(1.0)))
-                .transition_transform()
-                .duration(150.0)
-        })
         .into_element()
 }
 

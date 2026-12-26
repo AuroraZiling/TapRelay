@@ -69,7 +69,7 @@ fn renders_every_page_in_both_languages_in_a_compact_window() {
     assert_eq!(session.app.screen().matches("id:group-create"), Ok(true));
 
     for (step, landmark) in [
-        (0, "id:binding-enabled-media.play-pause"),
+        (0, "id:binding-add-media.play-pause"),
         (2, "id:receiver-refresh"),
         (3, "id:test-receiver"),
     ] {

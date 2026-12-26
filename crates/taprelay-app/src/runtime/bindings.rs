@@ -28,6 +28,11 @@ impl Runtime {
         anyhow::ensure!(shortcut.valid(), "Invalid shortcut");
         let mut candidate = self.functions.clone();
         let function = candidate.get_mut(&id).context("Unknown function")?;
+        // The wizard can record the first shortcut while disabled. Activate it
+        // only as part of the validated edit, never on start or cancellation.
+        if id == FunctionId::MediaPlayPause && function.shortcuts.is_empty() {
+            function.enabled = true;
+        }
         anyhow::ensure!(function.enabled, "Function is disabled");
         if slot == function.shortcuts.len() {
             anyhow::ensure!(

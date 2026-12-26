@@ -57,6 +57,7 @@ impl fmt::Debug for UiCommand {
                     .debug_tuple("Binding::BeginCapture")
                     .field(target)
                     .finish(),
+                BindingCommand::BeginFirstPlayPause => f.write_str("Binding::BeginFirstPlayPause"),
                 BindingCommand::CancelCapture => f.write_str("Binding::CancelCapture"),
                 BindingCommand::DeleteShortcut(target) => f
                     .debug_tuple("Binding::DeleteShortcut")
@@ -993,7 +994,8 @@ impl UiContext {
         let ripple_visible = !state.controller.hidden
             && state.window_visible
             && !untracked(reduce_motion)
-            && ((ui.mode == 2 && ui.page == 0) || (ui.mode == 1 && ui.wizard_page == 3));
+            && ui.mode == 2
+            && ui.page == 0;
         let (ripple_pulses, clear_ripples) = if !ripple_visible {
             let had_previous = state.last_input_count.take().is_some();
             (0, had_previous)

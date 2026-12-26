@@ -44,9 +44,9 @@
 
 1. Run `TapRelay_<version>_Windows_x64_Setup.exe` from [Releases](https://github.com/AuroraZiling/TapRelay/releases) to install for your user account. For a portable copy, extract the Windows ZIP to a writable folder and run `TapRelay.exe` there.
 2. Open TapRelay. The installer does not need administrator access, but the app requests it by default. If you cancel the request, it continues without elevation, but shortcuts may not work in applications running as administrator.
-3. In the setup wizard, enable the functions you need and assign shortcuts.
-4. Pair and connect the receiver to the PC in system Bluetooth settings, then select it in TapRelay.
-5. Start playback on the receiver and use **Test Play/Pause**.
+3. Pair your receiver in Bluetooth settings, connect to the PC from the receiver, then choose **Use device** in the setup wizard.
+4. Choose **Add shortcut** and press the keys or mouse button you want to use for Play/Pause. You can also keep a saved shortcut or choose **Set up later**.
+5. Start playback on the receiver and try your shortcut. If no shortcut is active, choose **Send Play/Pause** to test playback directly.
 
 ### macOS
 
@@ -57,9 +57,9 @@ The macOS port is [still in progress](docs/migration-progress.md).
   - `x64` for Intel
 2. Open the installer and choose Applications for all users or just for yourself.
 3. Open TapRelay and follow the prompts to allow Bluetooth, Accessibility and Input Monitoring.
-4. In the setup wizard, enable the functions you need and assign shortcuts.
-5. In the receiver's Bluetooth settings, pair and connect it to the Mac, then select it in TapRelay.
-6. Start playback on the receiver and use **Test Play/Pause**.
+4. In the receiver’s Bluetooth settings, pair and connect to the Mac, then choose **Use device** in the setup wizard.
+5. Choose **Add shortcut** and press the keys or mouse button you want to use for Play/Pause. You can also keep a saved shortcut or choose **Set up later**.
+6. Start playback on the receiver and try your shortcut. If no shortcut is active, choose **Send Play/Pause** to test playback directly.
 
 ### Check for updates
 

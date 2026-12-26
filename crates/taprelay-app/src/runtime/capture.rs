@@ -189,6 +189,15 @@ impl Runtime {
                     CaptureKind::MappingInput { slot, draft }
                 })
             }
+            BindingCommand::BeginFirstPlayPause => {
+                let id = FunctionId::MediaPlayPause;
+                anyhow::ensure!(
+                    self.functions[&id].shortcuts.is_empty(),
+                    "Play/Pause already has a shortcut"
+                );
+                self.finish_recording();
+                self.record(CaptureKind::Function(CaptureTarget { id, slot: 0 }))
+            }
             BindingCommand::BeginCapture(target) => {
                 let config = self
                     .functions

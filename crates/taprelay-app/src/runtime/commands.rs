@@ -12,6 +12,7 @@ pub enum BindingCommand {
         draft: taprelay_core::mapping::CustomMapping,
     },
     BeginCapture(CaptureTarget),
+    BeginFirstPlayPause,
     CancelCapture,
     DeleteShortcut(CaptureTarget),
     SetFunctionEnabled {

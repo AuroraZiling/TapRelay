@@ -1,4 +1,5 @@
 use super::*;
+use crate::config::WizardStep;
 
 impl Controller {
     pub fn recording(&self) -> bool {
@@ -11,7 +12,10 @@ impl Controller {
     }
 
     pub fn binding_action(&mut self, ui: &mut Presentation, command: BindingCommand) -> Result<()> {
-        if self.exit.is_some() {
+        if self.exit.is_some()
+            || (command == BindingCommand::BeginFirstPlayPause
+                && (ui.mode != 1 || WizardStep::from_page(ui.wizard_page) != WizardStep::Shortcut))
+        {
             return Ok(());
         }
         let result = self.runtime.apply_binding_command(command);
@@ -228,28 +232,28 @@ impl Controller {
             Action::Wizard => {
                 self.cancel_capture()?;
                 ui.mode = 1;
-                ui.wizard_page = 0;
-                self.runtime.config.wizard.dismissed = false;
-                self.runtime.config.wizard.page = 0;
+                self.runtime.config.wizard = Default::default();
+                ui.wizard_page = self.runtime.config.wizard.page.into();
                 self.save_pending = true;
             }
             Action::WizardNext | Action::WizardBack => {
-                if name == Action::WizardNext
-                    && ui.wizard_page == 2
-                    && !taprelay_core::devices::receiver_next_allowed(&self.runtime.state)
+                let current = WizardStep::from_page(ui.wizard_page);
+                if self.recording()
+                    || (current == WizardStep::Shortcut && self.runtime.busy())
+                    || (name == Action::WizardNext
+                        && !taprelay_core::devices::receiver_next_allowed(&self.runtime.state))
                 {
                     return Ok(());
                 }
-                let page =
-                    (ui.wizard_page + if name == Action::WizardNext { 1 } else { -1 }).clamp(0, 3);
-                // Preserve step IDs saved by the former four-step wizard.
-                let page = if page == 1 {
-                    if name == Action::WizardNext { 2 } else { 0 }
-                } else {
-                    page
+                let step = match (current, name) {
+                    (WizardStep::Receiver, Action::WizardNext)
+                    | (WizardStep::Test, Action::WizardBack) => WizardStep::Shortcut,
+                    (WizardStep::Shortcut, Action::WizardBack) => WizardStep::Receiver,
+                    (WizardStep::Shortcut, Action::WizardNext) => WizardStep::Test,
+                    _ => return Ok(()),
                 };
-                ui.wizard_page = page;
-                self.runtime.config.wizard.page = page as u8;
+                ui.wizard_page = step as i32;
+                self.runtime.config.wizard.page = step as u8;
                 self.save_pending = true;
             }
             Action::WizardFinish => {

@@ -34,12 +34,40 @@ impl Default for Config {
         }
     }
 }
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wizard {
     pub dismissed: bool,
     pub page: u8,
 }
+
+// IDs persisted by earlier releases are independent of the order of the steps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WizardStep {
+    Receiver = 2,
+    Shortcut = 0,
+    Test = 3,
+}
+
+impl WizardStep {
+    pub fn from_page(page: i32) -> Self {
+        match page {
+            0 | 1 => Self::Shortcut,
+            3 => Self::Test,
+            _ => Self::Receiver,
+        }
+    }
+}
+
+impl Default for Wizard {
+    fn default() -> Self {
+        Self {
+            dismissed: false,
+            page: WizardStep::Receiver as u8,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Options {

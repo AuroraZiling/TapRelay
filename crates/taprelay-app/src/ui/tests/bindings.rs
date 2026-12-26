@@ -183,6 +183,16 @@ fn shortcut_button_records_cancels_and_removes_without_cross_triggering() {
         "expected F8 on recorded chip, got {recorded_text:?}"
     );
     session.settle();
+    let add = session
+        .app
+        .screen()
+        .accessibility(Some("id:binding-add-media.play-pause"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        add.label.as_deref(),
+        Some("Add a shortcut for Play / Pause")
+    );
     session
         .handle
         .update(false, |controller, ui| controller.tick(ui));

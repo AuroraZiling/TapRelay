@@ -1,18 +1,93 @@
-use block2::RcBlock;
-use objc2::runtime::Bool;
+use block2::{DynBlock, RcBlock};
+use objc2::{
+    AnyThread, MainThreadMarker, define_class, msg_send,
+    rc::Retained,
+    runtime::{AnyObject, Bool, NSObject, NSObjectProtocol},
+};
 use objc2_foundation::{NSBundle, NSError, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent,
     UNNotificationRequest, UNNotificationSettings, UNUserNotificationCenter,
 };
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
     ptr::NonNull,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use taprelay_core::ports::NotificationPermission;
+
+const DEFAULT_ACTION: &str = "com.apple.UNNotificationDefaultActionIdentifier";
+const STATUS_NOTIFICATION_ID: &str = "taprelay-status";
+const PRESENTATION_LIST_AND_BANNER: usize = (1 << 3) | (1 << 4);
+
+thread_local! {
+    static DELEGATE: RefCell<Option<Retained<NotificationDelegate>>> = const { RefCell::new(None) };
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[name = "TapRelayNotificationDelegate"]
+    struct NotificationDelegate;
+
+    unsafe impl NSObjectProtocol for NotificationDelegate {}
+
+    impl NotificationDelegate {
+        #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+        fn will_present(
+            &self,
+            _center: &AnyObject,
+            _notification: &AnyObject,
+            done: &DynBlock<dyn Fn(usize)>,
+        ) {
+            done.call((PRESENTATION_LIST_AND_BANNER,));
+        }
+
+        #[unsafe(method(userNotificationCenter:didReceiveNotificationResponse:withCompletionHandler:))]
+        fn did_receive(
+            &self,
+            _center: &AnyObject,
+            response: &AnyObject,
+            done: &DynBlock<dyn Fn()>,
+        ) {
+            // SAFETY: Documented properties of UNNotificationResponse and UNNotification.
+            let (id, action) = unsafe {
+                let notification: Retained<AnyObject> = msg_send![response, notification];
+                let request: Retained<AnyObject> = msg_send![&*notification, request];
+                let id: Retained<NSString> = msg_send![&*request, identifier];
+                let action: Retained<NSString> = msg_send![response, actionIdentifier];
+                (id.to_string(), action.to_string())
+            };
+            if id == STATUS_NOTIFICATION_ID && action == DEFAULT_ACTION {
+                super::request_show();
+            }
+            done.call(());
+        }
+    }
+);
+
+pub(super) fn install_delegate() -> std::io::Result<()> {
+    let _main_thread = MainThreadMarker::new().ok_or_else(|| {
+        std::io::Error::other("Notification delegate requires the application main thread")
+    })?;
+    if NSBundle::mainBundle().bundleIdentifier().is_none() {
+        return Ok(());
+    }
+    let center = UNUserNotificationCenter::currentNotificationCenter();
+    // SAFETY: UNUserNotificationCenter's delegate property is weak; DELEGATE retains our instance.
+    unsafe {
+        let current: Option<Retained<AnyObject>> = msg_send![&*center, delegate];
+        if current.is_some() {
+            return Ok(());
+        }
+        let delegate: Retained<NotificationDelegate> =
+            msg_send![NotificationDelegate::alloc(), init];
+        let (): () = msg_send![&*center, setDelegate: &*delegate];
+        DELEGATE.with(|slot| *slot.borrow_mut() = Some(delegate));
+    }
+    Ok(())
+}
 
 #[derive(Default)]
 struct Snapshot {

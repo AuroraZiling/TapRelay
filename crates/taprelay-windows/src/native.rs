@@ -59,6 +59,9 @@ impl Drop for Apartment {
     }
 }
 pub struct InstanceLock(HANDLE);
+// SAFETY: The mutex is created unowned (`bInitialOwner = false`) and only closed once on drop;
+// closing a Win32 kernel HANDLE is safe from any thread in the process.
+unsafe impl Send for InstanceLock {}
 impl InstanceLock {
     pub fn acquire() -> Result<Self, BackendError> {
         let name: Vec<u16> = "Local\\TapRelay.GUI.Runtime.v2\0".encode_utf16().collect();

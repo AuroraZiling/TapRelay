@@ -249,7 +249,7 @@ impl BleHandle {
             })
         })
     }
-    /// The worker owns this run loop; the GPUI app never starts another one.
+    /// The worker owns this run loop; the desktop app never starts another one.
     pub fn poll(&self) {
         objc2::rc::autoreleasepool(|_| {
             unsafe {

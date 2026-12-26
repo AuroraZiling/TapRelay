@@ -1,4 +1,4 @@
-//! AppKit integration shares GPUI's application main loop.
+//! AppKit integration shares the application's main loop.
 mod notifications;
 use objc2::{MainThreadMarker, class, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_foundation::{NSLocale, NSString};
@@ -183,6 +183,19 @@ pub fn open(target: &str) -> std::io::Result<()> {
     } else {
         Err(std::io::Error::other("Cannot open system target"))
     }
+}
+pub fn mica_active() -> bool {
+    false
+}
+pub fn is_main_thread() -> bool {
+    MainThreadMarker::new().is_some()
+}
+pub fn install_notification_delegate() -> std::io::Result<()> {
+    notifications::install_delegate()
+}
+pub fn init_main_thread_prerequisites() -> std::io::Result<()> {
+    crate::input::keyboard::initialize().map_err(std::io::Error::other)?;
+    install_notification_delegate()
 }
 pub fn system_dark() -> bool {
     unsafe {

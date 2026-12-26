@@ -244,7 +244,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, wp: WPARAM, lp: LP
                 return;
             }
             if raw.header.dwType == RIM_TYPEKEYBOARD.0 {
-                super::raw_keyboard(unsafe { raw.data.keyboard }, time);
+                if !raw.header.hDevice.0.is_null() {
+                    super::raw_keyboard(unsafe { raw.data.keyboard }, time);
+                }
                 return;
             }
             if raw.header.dwType != RIM_TYPEMOUSE.0 || !super::passthrough_active() {

@@ -15,6 +15,8 @@ mod native;
 #[cfg(windows)]
 pub mod overlay;
 #[cfg(windows)]
+pub use desktop::mica_active;
+#[cfg(windows)]
 pub use native::{Apartment, InstanceLock};
 #[cfg(windows)]
 pub fn monotonic_millis() -> u64 {

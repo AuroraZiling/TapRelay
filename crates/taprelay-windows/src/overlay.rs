@@ -1,6 +1,7 @@
 //! A non-activating, click-through layered window. All handles stay on the UI thread.
 use crate::native::OwnedWindow;
 use std::{
+    cell::RefCell,
     mem::size_of,
     time::{Duration, Instant},
 };
@@ -18,6 +19,8 @@ use windows::{
 };
 
 const FADE: Duration = Duration::from_millis(150);
+const ANIMATION_TIMER: usize = 1;
+const FRAME_INTERVAL_MS: u32 = 16;
 const ICON_SIZE: f32 = 18.0;
 const ICON_LEFT: f32 = 24.0;
 const ICON_TEXT_GAP: f32 = 14.0;
@@ -28,6 +31,21 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
+        WM_TIMER if wp.0 == ANIMATION_TIMER => {
+            let ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) } as *const RefCell<State>;
+            if !ptr.is_null() {
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    // SAFETY: GWLP_USERDATA points to the heap-pinned RefCell<State> and is cleared before DestroyWindow.
+                    if let Ok(mut state) = unsafe { &*ptr }.try_borrow_mut()
+                        && let Err(error) = state.tick()
+                    {
+                        tracing::warn!(%error, "Passthrough overlay animation failed");
+                        state.hide();
+                    }
+                }));
+            }
+            LRESULT(0)
+        }
         _ => unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
 }
@@ -160,12 +178,151 @@ impl Timeline {
     }
 }
 
-pub struct Overlay {
-    window: OwnedWindow,
+struct State {
+    window: HWND,
     surface: Option<Surface>,
     placement: Option<Placement>,
     timeline: Option<Timeline>,
     last_frame: Option<(u8, i32)>,
+    timer_active: bool,
+}
+
+impl State {
+    fn arm_timer(&mut self) {
+        if !self.timer_active {
+            // SAFETY: self.window is a valid HWND owned by Overlay on this UI thread.
+            if unsafe { SetTimer(Some(self.window), ANIMATION_TIMER, FRAME_INTERVAL_MS, None) } != 0
+            {
+                self.timer_active = true;
+            }
+        }
+    }
+
+    fn disarm_timer(&mut self) {
+        if self.timer_active {
+            // SAFETY: self.window is valid and ANIMATION_TIMER was armed on it.
+            unsafe {
+                let _ = KillTimer(Some(self.window), ANIMATION_TIMER);
+            }
+            self.timer_active = false;
+        }
+    }
+
+    fn update(
+        &mut self,
+        locale: &str,
+        text: (&str, &str, &str),
+        background: [u8; 3],
+        foreground: [u8; 3],
+        duration: Option<Duration>,
+    ) -> Result<()> {
+        let now = Instant::now();
+        let visible = self
+            .timeline
+            .as_ref()
+            .is_some_and(|t| t.frame(now).is_some());
+        if duration.is_none() && !visible {
+            return Ok(());
+        }
+        if !visible {
+            self.placement = Some(foreground_placement()?);
+        }
+        let placement = self.placement.expect("visible placement");
+        self.surface = Some(render(locale, text, background, foreground, placement)?);
+        if let Some(duration) = duration {
+            if let Some(timeline) = &mut self.timeline {
+                timeline.replace(now, duration);
+            } else {
+                self.timeline = Some(Timeline {
+                    entered: now,
+                    until: now + duration,
+                });
+            }
+        }
+        self.last_frame = None;
+        self.tick()?;
+        if self.timeline.is_some() {
+            unsafe {
+                SetWindowPos(
+                    self.window,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+                )?;
+            }
+            self.arm_timer();
+        }
+        Ok(())
+    }
+
+    fn hide(&mut self) {
+        self.disarm_timer();
+        if self.timeline.take().is_some() {
+            unsafe {
+                let _ = ShowWindow(self.window, SW_HIDE);
+            }
+        }
+        self.last_frame = None;
+    }
+
+    fn is_visible(&self) -> bool {
+        self.timeline.is_some()
+    }
+
+    fn tick(&mut self) -> Result<()> {
+        let Some(timeline) = &self.timeline else {
+            self.disarm_timer();
+            return Ok(());
+        };
+        let Some((alpha, offset)) = timeline.frame(Instant::now()) else {
+            self.hide();
+            return Ok(());
+        };
+        let placement = self.placement.unwrap();
+        let surface = self.surface.as_ref().unwrap();
+        let offset = (offset * placement.scale).round() as i32;
+        if self.last_frame == Some((alpha, offset)) {
+            return Ok(());
+        }
+        let origin = POINT {
+            x: placement.work.left
+                + (placement.work.right - placement.work.left - surface.width) / 2,
+            // Surface includes an 8-DIP shadow gutter; capsule itself is 16 DIPs above the work area.
+            y: placement.work.bottom - surface.height - (8.0 * placement.scale).round() as i32
+                + offset,
+        };
+        unsafe {
+            UpdateLayeredWindow(
+                self.window,
+                None,
+                Some(&origin),
+                Some(&SIZE {
+                    cx: surface.width,
+                    cy: surface.height,
+                }),
+                Some(surface.dc),
+                Some(&POINT::default()),
+                COLORREF(0),
+                Some(&BLENDFUNCTION {
+                    BlendOp: AC_SRC_OVER as u8,
+                    BlendFlags: 0,
+                    SourceConstantAlpha: alpha,
+                    AlphaFormat: AC_SRC_ALPHA as u8,
+                }),
+                ULW_ALPHA,
+            )?;
+        }
+        self.last_frame = Some((alpha, offset));
+        Ok(())
+    }
+}
+
+pub struct Overlay {
+    state: Box<RefCell<State>>,
+    window: OwnedWindow,
 }
 
 impl Overlay {
@@ -200,13 +357,20 @@ impl Overlay {
                 Some(instance.into()),
                 None,
             )?);
-            Ok(Self {
-                window,
+            let state = Box::new(RefCell::new(State {
+                window: window.0,
                 surface: None,
                 placement: None,
                 timeline: None,
                 last_frame: None,
-            })
+                timer_active: false,
+            }));
+            SetWindowLongPtrW(
+                window.0,
+                GWLP_USERDATA,
+                (&*state as *const RefCell<State>) as isize,
+            );
+            Ok(Self { state, window })
         }
     }
 
@@ -218,102 +382,31 @@ impl Overlay {
         foreground: [u8; 3],
         duration: Option<Duration>,
     ) -> Result<()> {
-        let now = Instant::now();
-        let visible = self
-            .timeline
-            .as_ref()
-            .is_some_and(|t| t.frame(now).is_some());
-        if duration.is_none() && !visible {
-            return Ok(());
-        }
-        if !visible {
-            self.placement = Some(foreground_placement()?);
-        }
-        let placement = self.placement.expect("visible placement");
-        self.surface = Some(render(locale, text, background, foreground, placement)?);
-        if let Some(duration) = duration {
-            if let Some(timeline) = &mut self.timeline {
-                timeline.replace(now, duration);
-            } else {
-                self.timeline = Some(Timeline {
-                    entered: now,
-                    until: now + duration,
-                });
-            }
-        }
-        self.last_frame = None;
-        self.tick()?;
-        unsafe {
-            SetWindowPos(
-                self.window.0,
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            )?;
-        }
-        Ok(())
+        self.state
+            .borrow_mut()
+            .update(locale, text, background, foreground, duration)
     }
 
     pub fn hide(&mut self) {
-        if self.timeline.take().is_some() {
-            unsafe {
-                let _ = ShowWindow(self.window.0, SW_HIDE);
-            }
-        }
-        self.last_frame = None;
+        self.state.borrow_mut().hide();
     }
 
     pub fn is_visible(&self) -> bool {
-        self.timeline.is_some()
+        self.state.borrow().is_visible()
     }
 
     pub fn tick(&mut self) -> Result<()> {
-        let Some(timeline) = &self.timeline else {
-            return Ok(());
-        };
-        let Some((alpha, offset)) = timeline.frame(Instant::now()) else {
-            self.hide();
-            return Ok(());
-        };
-        let placement = self.placement.unwrap();
-        let surface = self.surface.as_ref().unwrap();
-        let offset = (offset * placement.scale).round() as i32;
-        if self.last_frame == Some((alpha, offset)) {
-            return Ok(());
-        }
-        let origin = POINT {
-            x: placement.work.left
-                + (placement.work.right - placement.work.left - surface.width) / 2,
-            // Surface includes an 8-DIP shadow gutter; capsule itself is 16 DIPs above the work area.
-            y: placement.work.bottom - surface.height - (8.0 * placement.scale).round() as i32
-                + offset,
-        };
+        self.state.borrow_mut().tick()
+    }
+}
+
+impl Drop for Overlay {
+    fn drop(&mut self) {
+        // SAFETY: Clear GWLP_USERDATA and stop the timer before state or OwnedWindow drops.
         unsafe {
-            UpdateLayeredWindow(
-                self.window.0,
-                None,
-                Some(&origin),
-                Some(&SIZE {
-                    cx: surface.width,
-                    cy: surface.height,
-                }),
-                Some(surface.dc),
-                Some(&POINT::default()),
-                COLORREF(0),
-                Some(&BLENDFUNCTION {
-                    BlendOp: AC_SRC_OVER as u8,
-                    BlendFlags: 0,
-                    SourceConstantAlpha: alpha,
-                    AlphaFormat: AC_SRC_ALPHA as u8,
-                }),
-                ULW_ALPHA,
-            )?;
+            SetWindowLongPtrW(self.window.0, GWLP_USERDATA, 0);
         }
-        self.last_frame = Some((alpha, offset));
-        Ok(())
+        self.state.borrow_mut().disarm_timer();
     }
 }
 
@@ -521,14 +614,14 @@ mod tests {
                 | WS_EX_TOPMOST;
             assert_eq!(style & expected.0, expected.0);
             assert_eq!(style & WS_EX_APPWINDOW.0, 0);
-            let placement = overlay.placement.unwrap();
-            let surface = overlay.surface.as_ref().unwrap();
+            let placement = overlay.state.borrow().placement.unwrap();
+            let surface_width = overlay.state.borrow().surface.as_ref().unwrap().width;
             let mut bounds = RECT::default();
             GetWindowRect(overlay.window.0, &mut bounds).unwrap();
             assert_eq!(
                 bounds.left,
                 placement.work.left
-                    + (placement.work.right - placement.work.left - surface.width) / 2
+                    + (placement.work.right - placement.work.left - surface_width) / 2
             );
             assert_eq!(
                 bounds.bottom,

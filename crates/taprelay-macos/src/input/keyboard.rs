@@ -8,7 +8,7 @@ unsafe extern "C" {
 }
 static ISO_LAYOUTS: OnceLock<[bool; 256]> = OnceLock::new();
 
-pub(crate) fn initialize() -> Result<(), BackendError> {
+pub fn initialize() -> Result<(), BackendError> {
     if ISO_LAYOUTS.get().is_none() {
         // Carbon documents this query as non-thread-safe. Resolve all byte-sized
         // hardware types on the UI thread; callbacks only read the immutable map.

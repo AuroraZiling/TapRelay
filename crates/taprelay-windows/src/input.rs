@@ -89,6 +89,16 @@ fn observed_keyboard(event: &KBDLLHOOKSTRUCT, message: u32, raw: bool) -> bool {
 thread_local! { static DISPATCH: RefCell<Option<Sender<RoutedInput>>> = const { RefCell::new(None) }; }
 thread_local! { static POLICY: RefCell<Option<HookPolicy>> = const { RefCell::new(None) }; }
 thread_local! { static CONSUMER: RefCell<Option<thread::Thread>> = const { RefCell::new(None) }; }
+pub type SharedCancelRect = Arc<Mutex<Option<(i32, i32, i32, i32)>>>;
+thread_local! { static CANCEL_RECT: RefCell<Option<SharedCancelRect>> = const { RefCell::new(None) }; }
+
+fn current_cancel_rect() -> Option<(i32, i32, i32, i32)> {
+    CANCEL_RECT.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .and_then(|rect| *rect.lock().unwrap_or_else(|e| e.into_inner()))
+    })
+}
 const POLICY_MESSAGE: u32 = WM_APP + 2;
 type PolicyCommand = Box<dyn FnOnce(&mut HookPolicy) -> RouteResult + Send>;
 struct PolicyRequest {
@@ -142,6 +152,7 @@ pub struct InputHandle {
     commands: std::sync::mpsc::SyncSender<PolicyRequest>,
     configuration: Mutex<Option<(bool, bool, u64)>>,
     passthrough_link: Mutex<Option<InputLink>>,
+    cancel_rect: SharedCancelRect,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -153,6 +164,7 @@ struct HookPolicy {
     revision: u64,
     listening: bool,
     recording: bool,
+    cancel_mouse_active: bool,
 }
 
 const MODIFIER_KEYS: [u8; 8] = [0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0x5b, 0x5c];
@@ -169,6 +181,7 @@ impl HookPolicy {
             revision: u64::MAX,
             listening: false,
             recording: false,
+            cancel_mouse_active: false,
         }
     }
 
@@ -214,9 +227,38 @@ impl HookPolicy {
         if recording != self.recording {
             append(&mut result, self.router.set_recording(recording));
             self.recording = recording;
+            self.cancel_mouse_active = false;
         }
 
         result
+    }
+
+    fn intercept_capture_mouse(
+        &mut self,
+        button: MouseButton,
+        down: bool,
+        (x, y): (i32, i32),
+        local_window: bool,
+        cancel_rect: Option<(i32, i32, i32, i32)>,
+    ) -> Option<bool> {
+        if self.cancel_mouse_active {
+            if button == MouseButton::Left && !down {
+                self.cancel_mouse_active = false;
+            }
+            return Some(false);
+        }
+        if self.recording
+            && !self.router.passthrough()
+            && local_window
+            && button == MouseButton::Left
+            && down
+            && cancel_rect
+                .is_some_and(|(l, t, r, b)| l < r && t < b && x >= l && x < r && y >= t && y < b)
+        {
+            self.cancel_mouse_active = true;
+            return Some(true);
+        }
+        None
     }
 
     fn edge(&mut self, event: InputEvent, local: bool) -> RouteResult {
@@ -507,12 +549,24 @@ impl InputHandle {
             RouteResult::default()
         })
     }
+    pub fn set_capture_cancel_rect(&self, rect: Option<(i32, i32, i32, i32)>) {
+        *self.cancel_rect.lock().unwrap_or_else(|e| e.into_inner()) = rect;
+    }
+
     pub fn start(sender: Sender<RoutedInput>) -> Result<Self, BackendError> {
+        Self::start_with_cancel_rect(sender, Arc::default())
+    }
+
+    pub fn start_with_cancel_rect(
+        sender: Sender<RoutedInput>,
+        cancel_rect: SharedCancelRect,
+    ) -> Result<Self, BackendError> {
         let (started, result) = std::sync::mpsc::sync_channel(1);
         let failed = Arc::new(AtomicBool::new(false));
         let failure = failed.clone();
         let reason = Arc::new(Mutex::new(None));
         let worker_reason = reason.clone();
+        let worker_cancel_rect = cancel_rect.clone();
         let (commands, requests) = std::sync::mpsc::sync_channel::<PolicyRequest>(16);
         let consumer = thread::current();
         let thread = thread::Builder::new()
@@ -521,6 +575,7 @@ impl InputHandle {
                 DISPATCH.with(|s| *s.borrow_mut() = Some(sender));
                 POLICY.with(|s| *s.borrow_mut() = Some(HookPolicy::new()));
                 CONSUMER.with(|s| *s.borrow_mut() = Some(consumer));
+                CANCEL_RECT.with(|s| *s.borrow_mut() = Some(worker_cancel_rect));
                 LAST_MOUSE_POINT.with(|point| point.set(None));
                 STOP_REASON.with(|r| r.set(None));
                 let outcome = unsafe {
@@ -654,6 +709,7 @@ impl InputHandle {
                     }
                 });
                 POLICY.with(|s| *s.borrow_mut() = None);
+                CANCEL_RECT.with(|s| *s.borrow_mut() = None);
                 LAST_MOUSE_POINT.with(|point| point.set(None));
             })
             .map_err(|e| BackendError::Unavailable(e.to_string()))?;
@@ -665,6 +721,7 @@ impl InputHandle {
                 commands,
                 configuration: Mutex::new(None),
                 passthrough_link: Mutex::new(None),
+                cancel_rect,
                 thread: Some(thread),
             }),
             Ok(Err(e)) => {
@@ -1381,6 +1438,42 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
                 }
                 let local_window = taprelay_window_at(event.pt);
                 if let Some((b, down)) = mouse_edge(wp.0 as u32, event.mouseData) {
+                    let intercepted = POLICY.with(|policy| {
+                        let mut borrow = policy.borrow_mut();
+                        let policy = borrow.as_mut()?;
+                        let cancel_rect = if b == MouseButton::Left
+                            && down
+                            && policy.recording
+                            && local_window
+                            && !policy.cancel_mouse_active
+                        {
+                            current_cancel_rect()
+                        } else {
+                            None
+                        };
+                        policy.intercept_capture_mouse(
+                            b,
+                            down,
+                            (event.pt.x, event.pt.y),
+                            local_window,
+                            cancel_rect,
+                        )
+                    });
+                    match intercepted {
+                        Some(true) => {
+                            emit(
+                                InputEvent {
+                                    code: InputCode::Key(0x1b),
+                                    down: true,
+                                    captured: Instant::now(),
+                                },
+                                RouteResult::default(),
+                            );
+                            return;
+                        }
+                        Some(false) => return,
+                        None => {}
+                    }
                     let code = InputCode::Mouse(b);
                     let input = InputEvent {
                         code,
@@ -1765,6 +1858,44 @@ mod tests {
         assert_eq!(
             mouse_edge(WM_XBUTTONUP, 2 << 16),
             Some((MouseButton::Side2, false))
+        );
+    }
+
+    #[test]
+    fn cancel_rect_preempts_left_mouse_down_during_local_recording() {
+        let mut policy = HookPolicy::new();
+        policy.configure(
+            &taprelay_core::function::default_configs(),
+            &[],
+            &Default::default(),
+            false,
+            true,
+            0,
+        );
+        let rect = Some((100, 200, 180, 240));
+        assert_eq!(
+            policy.intercept_capture_mouse(MouseButton::Left, true, (90, 220), true, rect),
+            None
+        );
+        assert_eq!(
+            policy.intercept_capture_mouse(MouseButton::Left, true, (120, 220), false, rect),
+            None
+        );
+        assert_eq!(
+            policy.intercept_capture_mouse(MouseButton::Right, true, (120, 220), true, rect),
+            None
+        );
+        assert_eq!(
+            policy.intercept_capture_mouse(MouseButton::Left, true, (120, 220), true, rect),
+            Some(true)
+        );
+        assert_eq!(
+            policy.intercept_capture_mouse(MouseButton::Left, false, (120, 220), true, rect),
+            Some(false)
+        );
+        assert_eq!(
+            policy.intercept_capture_mouse(MouseButton::Left, true, (50, 50), true, rect),
+            None
         );
     }
 }

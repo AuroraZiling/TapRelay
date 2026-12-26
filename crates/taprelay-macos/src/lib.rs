@@ -26,4 +26,8 @@ pub mod input;
 #[cfg(target_os = "macos")]
 pub mod overlay;
 #[cfg(target_os = "macos")]
-pub use desktop::InstanceLock;
+pub use desktop::{InstanceLock, mica_active};
+#[cfg(not(target_os = "macos"))]
+pub fn mica_active() -> bool {
+    false
+}

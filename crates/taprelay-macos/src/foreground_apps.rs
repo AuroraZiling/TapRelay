@@ -169,6 +169,7 @@ pub fn metadata(id: &str, known_path: Option<&Path>, known_name: Option<&str>) -
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IconPixels {
     pub size: u32,
     /// Tightly packed, straight-alpha RGBA, matching the Windows adapter contract.

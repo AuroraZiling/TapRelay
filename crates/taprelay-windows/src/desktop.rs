@@ -1,7 +1,13 @@
 //! Windows shell integration, isolated from the UI and application state model.
 mod shell_features;
 use super::native::{OwnedRegistryKey, OwnedWindow};
-use std::{collections::VecDeque, sync::Mutex};
+use std::{
+    collections::VecDeque,
+    sync::{
+        Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 use tray_icon::{
     Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
     menu::{Menu, MenuEvent, MenuItem},
@@ -10,12 +16,18 @@ use windows::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
-        System::{LibraryLoader::GetModuleHandleW, Registry::*, Threading::*},
+        System::{
+            LibraryLoader::{GetModuleHandleW, GetProcAddress},
+            Registry::*,
+            SystemInformation::OSVERSIONINFOW,
+            Threading::*,
+        },
         UI::{Input::KeyboardAndMouse::GetAsyncKeyState, Shell::*, WindowsAndMessaging::*},
     },
-    core::{PCWSTR, w},
+    core::{PCWSTR, s, w},
 };
 static EVENTS: Mutex<VecDeque<DesktopEvent>> = Mutex::new(VecDeque::new());
+static SETTING_GENERATION: AtomicU64 = AtomicU64::new(0);
 const ACTIVATE: u32 = WM_APP + 71;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DesktopEvent {
@@ -81,6 +93,10 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         match msg {
             ACTIVATE => emit(DesktopEvent::Show),
             WM_POWERBROADCAST if wp.0 == 18 || wp.0 == 7 => emit(DesktopEvent::Resume),
+            WM_SETTINGCHANGE | WM_SYSCOLORCHANGE => {
+                SETTING_GENERATION.fetch_add(1, Ordering::Release);
+                return DefWindowProcW(hwnd, msg, wp, lp);
+            }
             _ => return DefWindowProcW(hwnd, msg, wp, lp),
         }
         LRESULT(0)
@@ -311,6 +327,87 @@ pub fn system_dark() -> bool {
         value == 0
     }
 }
+
+pub fn setting_generation() -> u64 {
+    SETTING_GENERATION.load(Ordering::Acquire)
+}
+
+fn os_build() -> u32 {
+    static BUILD: OnceLock<u32> = OnceLock::new();
+    *BUILD.get_or_init(|| {
+        type RtlGetVersion = unsafe extern "system" fn(*mut OSVERSIONINFOW) -> i32;
+        // SAFETY: ntdll.dll is loaded in every Win32 process and RtlGetVersion fills OSVERSIONINFOW.
+        unsafe {
+            let Ok(ntdll) = GetModuleHandleW(w!("ntdll.dll")) else {
+                return 0;
+            };
+            let Some(proc) = GetProcAddress(ntdll, s!("RtlGetVersion")) else {
+                return 0;
+            };
+            let get: RtlGetVersion = std::mem::transmute(proc);
+            let mut info = OSVERSIONINFOW {
+                dwOSVersionInfoSize: std::mem::size_of::<OSVERSIONINFOW>() as u32,
+                ..Default::default()
+            };
+            if get(&mut info) == 0 {
+                info.dwBuildNumber
+            } else {
+                0
+            }
+        }
+    })
+}
+
+fn transparency_enabled() -> bool {
+    unsafe {
+        let mut value = 1u32;
+        let mut size = 4u32;
+        let _ = RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("EnableTransparency"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&mut value as *mut u32).cast()),
+            Some(&mut size),
+        );
+        value != 0
+    }
+}
+
+fn high_contrast_enabled() -> bool {
+    #[repr(C)]
+    struct HighContrastW {
+        cb_size: u32,
+        dw_flags: u32,
+        default_scheme: *mut u16,
+    }
+    const HCF_HIGHCONTRASTON: u32 = 1;
+    let mut info = HighContrastW {
+        cb_size: std::mem::size_of::<HighContrastW>() as u32,
+        dw_flags: 0,
+        default_scheme: std::ptr::null_mut(),
+    };
+    // SAFETY: HighContrastW matches Win32 HIGHCONTRASTW ABI and cb_size is initialized.
+    unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            info.cb_size,
+            Some((&mut info as *mut HighContrastW).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .is_ok()
+            && (info.dw_flags & HCF_HIGHCONTRASTON) != 0
+    }
+}
+
+fn mica_active_for(build: u32, transparency: bool, high_contrast: bool) -> bool {
+    build >= 22621 && transparency && !high_contrast
+}
+
+pub fn mica_active() -> bool {
+    mica_active_for(os_build(), transparency_enabled(), high_contrast_enabled())
+}
 pub fn system_locale_id() -> Option<String> {
     unsafe {
         // LOCALE_NAME_MAX_LENGTH, which GetUserDefaultLocaleName never exceeds.
@@ -434,6 +531,62 @@ pub fn set_window_visible(handle: isize, visible: bool) {
     }
 }
 
+pub fn window_client_origin_and_scale() -> Option<((i32, i32), f32)> {
+    use windows::Win32::UI::HiDpi::GetDpiForWindow;
+
+    fn inspect(hwnd: HWND) -> Option<((i32, i32), f32)> {
+        unsafe {
+            if hwnd.is_invalid() || !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                return None;
+            }
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid != GetCurrentProcessId() {
+                return None;
+            }
+            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            if (ex_style & (WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0)) != 0 {
+                return None;
+            }
+            let mut client = RECT::default();
+            if GetClientRect(hwnd, &mut client).is_err()
+                || client.right <= client.left
+                || client.bottom <= client.top
+            {
+                return None;
+            }
+            let mut origin = POINT::default();
+            if !ClientToScreen(hwnd, &mut origin).as_bool() {
+                return None;
+            }
+            let dpi = GetDpiForWindow(hwnd);
+            let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
+            Some(((origin.x, origin.y), scale))
+        }
+    }
+
+    let foreground = unsafe { GetForegroundWindow() };
+    if let Some(found) = inspect(foreground) {
+        return Some(found);
+    }
+    let mut matched = HWND::default();
+    unsafe extern "system" fn find(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
+        if inspect(hwnd).is_some() {
+            // SAFETY: `lparam` points to `matched` on the caller stack during EnumWindows.
+            unsafe {
+                *(lparam.0 as *mut HWND) = hwnd;
+            }
+            return false.into();
+        }
+        true.into()
+    }
+    // SAFETY: `matched` outlives synchronous EnumWindows enumeration.
+    unsafe {
+        let _ = EnumWindows(Some(find), LPARAM((&mut matched as *mut HWND) as isize));
+    }
+    inspect(matched)
+}
+
 pub fn display_at_position(x: i32, y: i32) -> Option<(u64, f32)> {
     use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
     unsafe {
@@ -468,5 +621,17 @@ mod tests {
         assert_eq!(click(TRAY_ID, Left, Down), None);
         assert_eq!(click(TRAY_ID, Right, Up), None);
         assert_eq!(click("another-icon", Left, Up), None);
+    }
+
+    #[test]
+    fn mica_requires_win11_22h2_transparency_and_no_high_contrast() {
+        assert!(mica_active_for(22621, true, false));
+        assert!(mica_active_for(26100, true, false));
+        assert!(!mica_active_for(22000, true, false));
+        assert!(!mica_active_for(19045, true, false));
+        assert!(!mica_active_for(22621, false, false));
+        assert!(!mica_active_for(22621, true, true));
+        assert!(os_build() > 0);
+        let _ = mica_active();
     }
 }

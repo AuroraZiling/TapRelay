@@ -31,10 +31,11 @@ use taprelay_core::{
 };
 use tokio::sync::mpsc::Sender;
 mod capture;
-pub(super) mod keyboard;
+pub mod keyboard;
 mod motion;
 mod raw;
 mod tap;
+pub use keyboard::initialize as initialize_keyboard;
 
 type NativeEvent = *mut c_void;
 
@@ -178,6 +179,8 @@ struct Policy {
     motion: motion::Motion,
     error: Option<String>,
     revision: u64,
+    recording: bool,
+    cancel_mouse_active: bool,
 }
 impl Policy {
     fn new(sender: Sender<RoutedInput>) -> Self {
@@ -195,7 +198,36 @@ impl Policy {
             motion: motion::Motion::default(),
             error: None,
             revision: u64::MAX,
+            recording: false,
+            cancel_mouse_active: false,
         }
+    }
+
+    fn intercept_capture_mouse(
+        &mut self,
+        button: MouseButton,
+        down: bool,
+        (x, y): (i32, i32),
+        cancel_rect: Option<(i32, i32, i32, i32)>,
+    ) -> Option<bool> {
+        if self.cancel_mouse_active {
+            if button == MouseButton::Left && !down {
+                self.cancel_mouse_active = false;
+            }
+            return Some(false);
+        }
+        if self.recording
+            && !self.router.passthrough()
+            && self.ours
+            && button == MouseButton::Left
+            && down
+            && cancel_rect
+                .is_some_and(|(l, t, r, b)| l < r && t < b && x >= l && x < r && y >= t && y < b)
+        {
+            self.cancel_mouse_active = true;
+            return Some(true);
+        }
+        None
     }
 
     fn process(&mut self, mut result: RouteResult, captured: Instant) -> RouteResult {
@@ -377,12 +409,26 @@ struct PolicyRequest {
     reply: std::sync::mpsc::SyncSender<RouteResult>,
     dispatch: bool,
 }
+pub type SharedCancelRect = Arc<Mutex<Option<(i32, i32, i32, i32)>>>;
 struct Shared {
     // Only the event-tap thread accesses policy. Other threads send commands.
     policy: Mutex<Policy>,
     failure: Mutex<Option<String>>,
+    cancel_rect: SharedCancelRect,
     stop: AtomicBool,
     callback_failure: AtomicU8,
+}
+impl Shared {
+    #[cfg(test)]
+    fn for_test(policy: Policy) -> Self {
+        Self {
+            policy: Mutex::new(policy),
+            failure: Mutex::new(None),
+            cancel_rect: Arc::default(),
+            stop: AtomicBool::new(false),
+            callback_failure: AtomicU8::new(0),
+        }
+    }
 }
 #[repr(u8)]
 enum CallbackFailure {
@@ -424,7 +470,22 @@ pub struct InputHandle {
     thread: Option<JoinHandle<()>>,
 }
 impl InputHandle {
+    pub fn set_capture_cancel_rect(&self, rect: Option<(i32, i32, i32, i32)>) {
+        *self
+            .shared
+            .cancel_rect
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = rect;
+    }
+
     pub fn start(sender: Sender<RoutedInput>) -> Result<Self, BackendError> {
+        Self::start_with_cancel_rect(sender, Arc::default())
+    }
+
+    pub fn start_with_cancel_rect(
+        sender: Sender<RoutedInput>,
+        cancel_rect: SharedCancelRect,
+    ) -> Result<Self, BackendError> {
         let status = permission_status();
         let Permissions {
             accessibility,
@@ -446,6 +507,7 @@ impl InputHandle {
         let shared = Arc::new(Shared {
             policy: Mutex::new(Policy::new(sender)),
             failure: Mutex::new(None),
+            cancel_rect,
             stop: AtomicBool::new(false),
             callback_failure: AtomicU8::new(0),
         });
@@ -690,6 +752,10 @@ impl InputHandle {
                 }
                 append(&mut result, p.router.set_listening(listening));
                 append(&mut result, p.router.set_recording(recording));
+                if p.recording != recording {
+                    p.recording = recording;
+                    p.cancel_mouse_active = false;
+                }
                 p.process(result, Instant::now())
             }),
             false,
@@ -720,6 +786,7 @@ impl Drop for InputHandle {
         }
     }
 }
+
 fn append(target: &mut RouteResult, mut next: RouteResult) {
     target.revision = next.revision;
     target.consume |= next.consume;
@@ -822,14 +889,53 @@ unsafe extern "C" fn callback(
                     4 => MouseButton::Side2,
                     _ => return event,
                 };
+                let down = matches!(
+                    kind,
+                    CGEventType::LeftMouseDown
+                        | CGEventType::RightMouseDown
+                        | CGEventType::OtherMouseDown
+                );
+                if p.cancel_mouse_active || (p.recording && p.ours && !p.router.passthrough()) {
+                    let check_hit = button == MouseButton::Left && down && !p.cancel_mouse_active;
+                    let pt = if check_hit {
+                        let point = CGEventGetLocation(event);
+                        (point.x.floor() as i32, point.y.floor() as i32)
+                    } else {
+                        (0, 0)
+                    };
+                    let cancel_rect = if check_hit {
+                        *shared.cancel_rect.lock().unwrap_or_else(|e| e.into_inner())
+                    } else {
+                        None
+                    };
+                    match p.intercept_capture_mouse(button, down, pt, cancel_rect) {
+                        Some(true) => {
+                            let cancel = InputEvent {
+                                code: InputCode::Key(0x1b),
+                                down: true,
+                                captured,
+                            };
+                            let revision = p.router.revision();
+                            p.dispatch(
+                                Some(cancel),
+                                RouteResult {
+                                    revision,
+                                    consume: false,
+                                    outputs: vec![RoutedOutput::Local(PhysicalInput::Edge {
+                                        code: cancel.code,
+                                        down: true,
+                                    })],
+                                },
+                            );
+                            return event;
+                        }
+                        Some(false) => return event,
+                        None => {}
+                    }
+                }
                 Some(InputEvent {
                     code: InputCode::Mouse(button),
-                    down: matches!(
-                        kind,
-                        CGEventType::LeftMouseDown
-                            | CGEventType::RightMouseDown
-                            | CGEventType::OtherMouseDown
-                    ),
+                    down,
                     captured,
                 })
             }
@@ -1006,12 +1112,7 @@ mod tests {
             policy.ours = ours;
             policy.router.set_passthrough(true);
             policy.link = Some(link);
-            let shared = Shared {
-                policy: Mutex::new(policy),
-                failure: Mutex::new(None),
-                stop: AtomicBool::new(false),
-                callback_failure: AtomicU8::new(0),
-            };
+            let shared = Shared::for_test(policy);
             let mut session = Session {
                 keyboard: &mut InputReports::default(),
                 owners: &mut OutputOwners::default(),
@@ -1135,12 +1236,7 @@ mod tests {
                     groups: Default::default(),
                 }]);
                 policy.router.set_listening(true);
-                let shared = Shared {
-                    policy: Mutex::new(policy),
-                    failure: Mutex::new(None),
-                    stop: AtomicBool::new(false),
-                    callback_failure: AtomicU8::new(0),
-                };
+                let shared = Shared::for_test(policy);
                 let mut session = Session {
                     keyboard: &mut InputReports::default(),
                     owners: &mut OutputOwners::default(),
@@ -1216,12 +1312,7 @@ mod tests {
         let mut policy = Policy::new(sender);
         policy.router.set_passthrough(true);
         policy.link = Some(link);
-        let shared = Shared {
-            policy: Mutex::new(policy),
-            failure: Mutex::new(None),
-            stop: AtomicBool::new(false),
-            callback_failure: AtomicU8::new(0),
-        };
+        let shared = Shared::for_test(policy);
         // Public-only flags and both-side chords must each produce exactly one edge.
         for (native, flags, usage, down) in [
             (56, CGEventFlags::MaskShift, 0xe1, true),
@@ -1302,12 +1393,7 @@ mod tests {
     #[test]
     fn reentrant_callback_fails_open_and_retains_the_first_diagnostic() {
         let (sender, _events) = tokio::sync::mpsc::channel(16);
-        let shared = Shared {
-            policy: Mutex::new(Policy::new(sender)),
-            failure: Mutex::new(None),
-            stop: AtomicBool::new(false),
-            callback_failure: AtomicU8::new(0),
-        };
+        let shared = Shared::for_test(Policy::new(sender));
         let _guard = shared.policy.lock().unwrap();
         assert!(!unsafe { key_callback(&shared, 0, CGEventType::KeyDown, CGEventFlags::empty()) });
         shared.stop_after_callback(CallbackFailure::RawPanicked);
@@ -1335,12 +1421,7 @@ mod tests {
             policy.link = Some(link.clone());
             // No cursor is captured and no event tap is installed in this test.
             // Drive the real callback with owned events, without posting them.
-            let shared = Arc::new(Shared {
-                policy: Mutex::new(policy),
-                failure: Mutex::new(None),
-                stop: AtomicBool::new(false),
-                callback_failure: AtomicU8::new(0),
-            });
+            let shared = Arc::new(Shared::for_test(policy));
             unsafe {
                 let event = CGEventCreateMouseEvent(
                     ptr::null(),
@@ -1408,12 +1489,7 @@ mod tests {
         policy.router.set_passthrough(true);
         // The callback runs directly on owned events. It never installs a tap,
         // captures the real cursor, or posts system input during this test.
-        let shared = Arc::new(Shared {
-            policy: Mutex::new(policy),
-            failure: Mutex::new(None),
-            stop: AtomicBool::new(false),
-            callback_failure: AtomicU8::new(0),
-        });
+        let shared = Arc::new(Shared::for_test(policy));
         let info = Arc::as_ptr(&shared) as *mut c_void;
         unsafe {
             for (point, native_delta) in [
@@ -1501,12 +1577,7 @@ mod tests {
         let mut policy = Policy::new(sender);
         policy.router = InputRouter::new(&configs, 1);
         policy.link = Some(link.clone());
-        let shared = Shared {
-            policy: Mutex::new(policy),
-            failure: Mutex::new(None),
-            stop: AtomicBool::new(false),
-            callback_failure: AtomicU8::new(0),
-        };
+        let shared = Shared::for_test(policy);
         unsafe {
             let info = &shared as *const Shared as *mut c_void;
             // Ordinary input stays local while waiting for capture readiness.
@@ -1524,5 +1595,34 @@ mod tests {
         assert!(!link.capture_requested());
         assert!(!link.profile_requested());
         assert!(!shared.policy.lock().unwrap().router.passthrough());
+    }
+
+    #[test]
+    fn cancel_rect_preempts_left_mouse_down_during_local_recording() {
+        let (sender, _events) = tokio::sync::mpsc::channel(16);
+        let mut policy = Policy::new(sender);
+        policy.ours = true;
+        policy.recording = true;
+        let rect = Some((100, 200, 180, 240));
+        assert_eq!(
+            policy.intercept_capture_mouse(MouseButton::Left, true, (80, 220), rect),
+            None
+        );
+        assert_eq!(
+            policy.intercept_capture_mouse(MouseButton::Right, true, (120, 220), rect),
+            None
+        );
+        assert_eq!(
+            policy.intercept_capture_mouse(MouseButton::Left, true, (120, 220), rect),
+            Some(true)
+        );
+        assert_eq!(
+            policy.intercept_capture_mouse(MouseButton::Left, false, (120, 220), rect),
+            Some(false)
+        );
+        assert_eq!(
+            policy.intercept_capture_mouse(MouseButton::Left, true, (50, 50), rect),
+            None
+        );
     }
 }

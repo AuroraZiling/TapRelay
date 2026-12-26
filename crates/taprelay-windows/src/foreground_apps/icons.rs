@@ -11,6 +11,7 @@ use windows::{
     core::{Interface, PCWSTR},
 };
 
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IconPixels {
     pub size: u32,
     pub rgba: Vec<u8>,

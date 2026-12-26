@@ -18,7 +18,7 @@ fn group(name: &str, exe: &str) -> ForegroundAppGroup {
     }
 }
 
-fn scope_config() -> Config {
+pub(super) fn scope_config() -> Config {
     let mut config = Config::default();
     let app = |name: &str| {
         if cfg!(target_os = "macos") {

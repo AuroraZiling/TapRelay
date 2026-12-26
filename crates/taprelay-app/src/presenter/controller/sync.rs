@@ -354,10 +354,12 @@ impl Controller {
                 .cloned()
                 .collect::<Vec<_>>();
         }
-        let capture = self
-            .runtime
-            .capture()
-            .filter(|capture| matches!(capture.kind, CaptureKind::Function(_)));
+        let current = self.runtime.capture();
+        ui.capture_keys = current
+            .filter(|capture| capture.phase != CapturePhase::WaitingForRelease)
+            .map(|capture| input::capture_labels(locale, capture))
+            .unwrap_or_default();
+        let capture = current.filter(|capture| matches!(capture.kind, CaptureKind::Function(_)));
         let target = capture.and_then(|session| match session.kind {
             CaptureKind::Function(target) => Some(target),
             _ => None,
@@ -372,24 +374,13 @@ impl Controller {
                 Some(session) if session.phase == CapturePhase::WaitingForRelease => {
                     self.tr(keys::CAPTURE_RELEASE)
                 }
-                Some(session) if !session.preview.is_empty() => {
-                    input::capture_preview(self.locale(), session)
-                }
+                Some(session) if !session.preview.is_empty() => ui.capture_keys.join("+"),
                 _ => self.tr(keys::CAPTURE_RECORDING),
             },
-            error: match capture.and_then(|session| session.error.as_ref()) {
-                Some(CaptureError::Invalid) => self.tr(keys::CAPTURE_INVALID),
-                Some(CaptureError::Duplicate(id)) => format!(
-                    "{}: {}",
-                    self.tr(keys::CAPTURE_DUPLICATE),
-                    self.tr(function::function_definition(*id).name_key)
-                ),
-                Some(CaptureError::Commit(error)) => error.clone(),
-                Some(CaptureError::DuplicateMapping(name)) => {
-                    format!("{}: {}", self.tr(keys::CAPTURE_DUPLICATE), name)
-                }
-                None => String::new(),
-            },
+            error: capture
+                .and_then(|session| session.error.as_ref())
+                .map(|error| self.mapping_capture_error(error))
+                .unwrap_or_default(),
         };
         ui.input_count = self.runtime.matched;
         ui.progress_message = if self.runtime.slow() {

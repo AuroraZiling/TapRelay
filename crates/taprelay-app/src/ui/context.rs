@@ -598,7 +598,12 @@ impl UiContext {
                 } else if matches!(cmd, UiCommand::Mapping("save" | "save-leave", _))
                     && plan.ui.mapping.editor
                 {
-                    plan.focus_targets.push("mapping-name-input".to_owned());
+                    let target = if plan.ui.mapping.conflict_slot.is_some() {
+                        "mapping-conflict"
+                    } else {
+                        "mapping-name-input"
+                    };
+                    plan.focus_targets.push(target.to_owned());
                 }
             }
             plan
@@ -960,7 +965,12 @@ impl UiContext {
                     format!("mapping-edit-{}", draft.mapping.id)
                 };
                 state.mapping_editor_focus = Some(EditorFocus::new(trigger));
-                focus_targets.push("mapping-name-input".to_owned());
+                let target = if ui.mapping.new_mapping {
+                    "mapping-add-input"
+                } else {
+                    "mapping-name-input"
+                };
+                focus_targets.push(target.to_owned());
             }
         }
         if let Some(focus) = &mut state.group_editor_focus

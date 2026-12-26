@@ -1,9 +1,10 @@
 use crate::presenter::action::Action;
 use nsh_core::prelude::*;
 use taprelay_ui::{
-    Button, IconName, RADIUS_MD_PT, RADIUS_XL_PT, adaptive_color, app_icon, icon,
-    shell_nav_active_bg, shell_nav_hover_bg, shell_surface, taprelay_scrollbar_theme,
-    typography::{BODY, CONTROL_SMALL, DESCRIPTION, TITLE, TITLE_COMPACT},
+    Button, IconName, RADIUS_MD_PT, RADIUS_XL_PT, SegmentOption, SegmentedControl, adaptive_color,
+    app_icon, icon, shell_nav_active_bg, shell_nav_hover_bg, shell_surface,
+    taprelay_scrollbar_theme,
+    typography::{BODY, CONTROL_LINE_HEIGHT, CONTROL_SMALL, DESCRIPTION, TITLE, TITLE_COMPACT},
 };
 
 use super::{
@@ -65,8 +66,9 @@ pub fn render_shell(ctx: &UiContext) -> AnyElement {
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .gap(rems(1.125))
-        .p(rems(1.75))
+        .gap(rems(0.875))
+        .px(rems(1.5))
+        .py(rems(1.25))
         .bg(move || nsh_base::theme().background)
         .rounded_tl(px(RADIUS_XL_PT))
         .child(when(is_main_mode, move || render_page_header(&header_ctx)))
@@ -322,6 +324,15 @@ fn render_navigation(ctx: &UiContext) -> AnyElement {
                 let (_loc, is_collapsed) = nav_state.get();
                 let ctx_press = ctx.clone();
                 let label_str = untracked(|| ctx.tr(TITLES[page]));
+                let ink = move || {
+                    adaptive_color(|p| {
+                        if selected.get() {
+                            p.primary
+                        } else {
+                            p.sidebar_foreground
+                        }
+                    })
+                };
                 untracked(move || {
                     let mut btn = Button::ghost()
                         .test_id(test_id)
@@ -349,28 +360,17 @@ fn render_navigation(ctx: &UiContext) -> AnyElement {
                                 .when(!is_collapsed, |b| b.px(rems(0.5)))
                         });
 
-                    if is_collapsed {
-                        btn = btn.child(
-                            icon(icon_name)
-                                .size(rems(1.0))
-                                .color(adaptive_color(|p| p.sidebar_foreground)),
+                    btn = btn.child(icon(icon_name).size(rems(1.0)).color(ink));
+                    if !is_collapsed {
+                        btn = btn.justify_start().child(
+                            text(label_str)
+                                .flex_1()
+                                .text_size(CONTROL_SMALL)
+                                .line_height(CONTROL_LINE_HEIGHT)
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(ink)
+                                .truncate(),
                         );
-                    } else {
-                        btn = btn
-                            .justify_start()
-                            .child(
-                                icon(icon_name)
-                                    .size(rems(1.0))
-                                    .color(adaptive_color(|p| p.sidebar_foreground)),
-                            )
-                            .child(
-                                text(label_str)
-                                    .flex_1()
-                                    .text_size(CONTROL_SMALL)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(adaptive_color(|p| p.sidebar_foreground))
-                                    .truncate(),
-                            );
                     }
 
                     btn.into_element()
@@ -425,7 +425,6 @@ fn render_navigation(ctx: &UiContext) -> AnyElement {
 struct HeaderShape {
     locale: String,
     page: i32,
-    mapping_open: bool,
     mapping_editor: bool,
     mapping_new: bool,
     groups_editor: bool,
@@ -438,7 +437,6 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
         ui.with(|u| HeaderShape {
             locale: u.locale.clone(),
             page: u.page,
-            mapping_open: u.mapping.open,
             mapping_editor: u.mapping.editor,
             mapping_new: u.mapping.new_mapping,
             groups_editor: u.groups.editor_open,
@@ -449,6 +447,7 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
     let groups_busy = computed(move || ui.with(|u| u.groups.busy));
     let groups_saving = computed(move || ui.with(|u| u.groups.saving));
     let mapping_busy = computed(move || ui.with(|u| u.mapping.busy));
+    let mapping_open = computed(move || ui.with(|u| u.mapping.open));
     let mapping_saving = computed(move || ui.with(|u| u.mapping.saving));
 
     let ctx = ctx.clone();
@@ -463,19 +462,16 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
                 .flex_row()
                 .items_center()
                 .gap(rems(0.75))
-                .flex_shrink(0.0)
-                .child(page_heading(ctx.tr(TITLES[page_idx]), None));
+                .flex_shrink(0.0);
 
-            let mut crumbs = Vec::new();
-            if current.page == 1 && current.mapping_open {
+            let mut crumbs = vec![ctx.tr(TITLES[page_idx])];
+            if current.page == 1 && current.mapping_editor {
                 crumbs.push(ctx.tr("mappings.title"));
-                if current.mapping_editor {
-                    crumbs.push(ctx.tr(if current.mapping_new {
-                        "common.new"
-                    } else {
-                        "common.edit"
-                    }));
-                }
+                crumbs.push(ctx.tr(if current.mapping_new {
+                    "common.new"
+                } else {
+                    "common.edit"
+                }));
             }
             if current.page == 4 && current.groups_editor {
                 crumbs.push(ctx.tr(if current.groups_new {
@@ -485,65 +481,85 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
                 }));
             }
 
+            let last = crumbs.len() - 1;
             for (index, crumb) in crumbs.into_iter().enumerate() {
-                let crumb_id = format!("breadcrumb-{index}");
-                heading_row = heading_row
-                    .child(
+                if index > 0 {
+                    heading_row = heading_row.child(
                         icon(IconName::ChevronRight)
-                            .size(rems(1.0))
+                            .size(rems(0.875))
                             .color(adaptive_color(|p| p.muted_foreground)),
-                    )
-                    .child(page_heading(crumb, Some(&crumb_id)));
+                    );
+                }
+                let mut label = if index == last {
+                    page_heading(crumb)
+                } else {
+                    text(crumb)
+                        .text_size(BODY)
+                        .text_color(adaptive_color(|p| p.muted_foreground))
+                };
+                if index > 0 {
+                    label = label.test_id(&format!("breadcrumb-{}", index - 1));
+                }
+                heading_row = heading_row.child(label);
             }
 
             if current.page == 2 {
                 heading_row = heading_row.child(pages::render_bluetooth_status(&ctx));
             }
 
+            if current.page == 1 && !current.mapping_editor {
+                let ctx_select = ctx.clone();
+                heading_row = heading_row.child(
+                    SegmentedControl::new(
+                        mapping_open,
+                        [
+                            SegmentOption::new(false, ctx.tr("nav.builtin"))
+                                .test_id("mappings-back"),
+                            SegmentOption::new(true, ctx.tr("mappings.title"))
+                                .test_id("custom-mappings"),
+                        ],
+                    )
+                    .accessibility_label(ctx.tr("nav.bindings"))
+                    .disabled(move || {
+                        if mapping_open.get() {
+                            mapping_saving.get()
+                        } else {
+                            groups_busy.get()
+                        }
+                    })
+                    .on_change(move |custom| {
+                        ctx_select.dispatch(UiCommand::Mapping(
+                            if *custom { "open" } else { "back" },
+                            String::new(),
+                        ))
+                    }),
+                );
+            }
             heading_row = heading_row.child(view().flex_1());
 
             match current.page {
-                1 if !current.mapping_open => {
-                    let ctx_press = ctx.clone();
-                    let label = SharedString::from(ctx.tr("mappings.title"));
-                    heading_row = heading_row.child(
-                        Button::primary()
-                            .test_id("custom-mappings")
-                            .icon(IconName::Settings)
-                            .icon_scale(0.875)
-                            .label(label.clone())
-                            .accessibility_label(label)
-                            .disabled(groups_busy)
-                            .on_press(move || {
-                                ctx_press.dispatch(UiCommand::Mapping("open", String::new()))
-                            }),
-                    );
-                }
                 1 => {
-                    let back_id = if current.mapping_editor {
-                        "mapping-back"
-                    } else {
-                        "mappings-back"
-                    };
-                    let ctx_back = ctx.clone();
-                    let back_label = SharedString::from(ctx.tr("common.back"));
-                    heading_row = heading_row.child(
-                        Button::secondary()
-                            .test_id(back_id)
-                            .label(back_label.clone())
-                            .accessibility_label(back_label)
-                            .disabled(mapping_saving)
-                            .on_press(move || {
-                                ctx_back.dispatch(UiCommand::Mapping("back", String::new()))
-                            }),
-                    );
-                    if !current.mapping_editor {
-                        let create_ref = element_ref();
-                        ctx.register_element("mapping-create", create_ref);
-                        let ctx_create = ctx.clone();
-                        let ctx_focus = ctx.clone();
-                        let new_label = SharedString::from(ctx.tr("common.new"));
+                    if current.mapping_editor {
+                        let ctx_back = ctx.clone();
+                        let back_label = SharedString::from(ctx.tr("common.back"));
                         heading_row = heading_row.child(
+                            Button::secondary()
+                                .test_id("mapping-back")
+                                .label(back_label.clone())
+                                .accessibility_label(back_label)
+                                .disabled(mapping_saving)
+                                .on_press(move || {
+                                    ctx_back.dispatch(UiCommand::Mapping("back", String::new()))
+                                }),
+                        );
+                    } else {
+                        let ctx = ctx.clone();
+                        heading_row = heading_row.child(when(mapping_open, move || {
+                            let create_ref = element_ref();
+                            ctx.register_element("mapping-create", create_ref);
+                            let ctx_create = ctx.clone();
+                            let ctx_focus = ctx.clone();
+                            let new_label = SharedString::from(ctx.tr("common.new"));
                             Button::primary()
                                 .test_id("mapping-create")
                                 .element_ref(&create_ref)
@@ -561,8 +577,8 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
                                 })
                                 .on_press(move || {
                                     ctx_create.dispatch(UiCommand::Mapping("create", String::new()))
-                                }),
-                        );
+                                })
+                        }));
                     }
                 }
                 2 => {
@@ -619,9 +635,6 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
             }
 
             let description_key = match current.page {
-                1 if !current.mapping_open => Some("bindings.help"),
-                1 if !current.mapping_editor => Some("mappings.help"),
-                2 => None,
                 4 if !current.groups_editor => Some("groups.help"),
                 _ => None,
             };
@@ -653,14 +666,11 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
     .into_element()
 }
 
-fn page_heading(label: String, test_id: Option<&str>) -> Text {
-    let mut heading = text(label)
+fn page_heading(label: String) -> Text {
+    text(label)
         .role(AccessibilityRole::Header)
         .accessibility_level(1u32)
+        .font_weight(FontWeight::SEMIBOLD)
         .text_size(TITLE)
-        .text_color(adaptive_color(|p| p.foreground));
-    if let Some(id) = test_id {
-        heading = heading.test_id(id);
-    }
-    heading
+        .text_color(adaptive_color(|p| p.foreground))
 }

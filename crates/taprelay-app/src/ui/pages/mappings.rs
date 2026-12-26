@@ -5,10 +5,11 @@ pub use dialog::mapping_leave_dialog_modal;
 
 use crate::presenter::presentation::MappingRow;
 use taprelay_ui::{
-    ActionAlert, Button, Card, IconName, PageScroll, RADIUS_SM_PT, adaptive_color,
+    ActionAlert, Button, Card, IconName, PageScroll, RADIUS_SM_PT, adaptive_color, empty_state,
+    icon, keycaps,
     nsh_base::{TooltipElement, tooltip},
     nsh_core::prelude::*,
-    typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_COMPACT},
+    typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_COMPACT, DESCRIPTION_SMALL},
 };
 
 use crate::ui::{
@@ -57,17 +58,12 @@ fn render_mappings_list(ctx: &UiContext) -> AnyElement {
         .child(
             when(is_empty, move || {
                 let ctx_inner = ctx_empty.clone();
-                view()
-                    .flex_1()
-                    .w_full()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        text(move || SharedString::from(ctx_inner.tr("mappings.empty")))
-                            .test_id("mappings-empty")
-                            .text_size(DESCRIPTION)
-                            .text_color(adaptive_color(|p| p.muted_foreground)),
-                    )
+                empty_state().child(
+                    text(move || SharedString::from(ctx_inner.tr("mappings.empty")))
+                        .test_id("mappings-empty")
+                        .text_size(DESCRIPTION)
+                        .text_color(adaptive_color(|p| p.muted_foreground)),
+                )
             })
             .otherwise(move || render_mappings_table(&ctx_table, rows_memo)),
         )
@@ -86,8 +82,8 @@ fn render_mappings_table(ctx: &UiContext, rows_memo: Memo<Vec<MappingRow>>) -> A
         .flex_row()
         .items_center()
         .h(rems(1.75))
-        .px(rems(1.0))
-        .gap(rems(1.0))
+        .px(rems(0.75))
+        .gap(rems(0.75))
         .child(
             caption(move || SharedString::from(ctx_h1.tr("common.enabled")))
                 .w(rems(2.25))
@@ -95,20 +91,19 @@ fn render_mappings_table(ctx: &UiContext, rows_memo: Memo<Vec<MappingRow>>) -> A
         )
         .child(
             caption(move || SharedString::from(ctx_h2.tr("common.description")))
-                .flex_1()
-                .flex_grow(2.0)
-                .min_w(px(0.0)),
-        )
-        .child(
-            caption(move || SharedString::from(ctx_h3.tr("common.mapping")))
-                .flex_1()
-                .flex_grow(2.0)
-                .min_w(px(0.0)),
-        )
-        .child(
-            caption(move || SharedString::from(ctx_h4.tr("common.effective_scope")))
                 .w(rems(10.0))
                 .flex_shrink_0(),
+        )
+        .child(
+            caption(move || SharedString::from(ctx_h3.tr("mappings.input")))
+                .flex_1()
+                .min_w(px(0.0)),
+        )
+        .child(view().w(rems(1.0)).flex_shrink_0())
+        .child(
+            caption(move || SharedString::from(ctx_h4.tr("mappings.output")))
+                .flex_1()
+                .min_w(px(0.0)),
         )
         .child(
             caption(move || SharedString::from(ctx_h5.tr("common.actions")))
@@ -117,11 +112,21 @@ fn render_mappings_table(ctx: &UiContext, rows_memo: Memo<Vec<MappingRow>>) -> A
         );
 
     let ctx_rows = ctx.clone();
-    let list_body = view().w_full().gap(rems(0.5)).child(header).child(each(
-        rows_memo,
-        |row: &MappingRow| row.id.clone(),
-        move |row_sig, _index| render_mapping_row(&ctx_rows, row_sig),
-    ));
+    let list_body = view().w_full().gap(rems(0.25)).child(header).child(
+        Card::new().padding(px(0.0)).gap(px(0.0)).child(each(
+            rows_memo,
+            |row: &MappingRow| row.id.clone(),
+            move |row, index| {
+                view()
+                    .w_full()
+                    .style_when(
+                        move || index.get() > 0,
+                        |s| s.border_t_1().border_color(adaptive_color(|p| p.border)),
+                    )
+                    .child(render_mapping_row(&ctx_rows, row))
+            },
+        )),
+    );
 
     PageScroll::new()
         .padding(px(0.0))
@@ -138,7 +143,8 @@ fn render_mapping_row(ctx: &UiContext, row_sig: ReadSignal<MappingRow>) -> AnyEl
 
     let row_name = computed(move || row_sig.with(|r| r.name.clone()));
     let row_enabled = computed(move || row_sig.with(|r| r.enabled));
-    let row_summary = computed(move || row_sig.with(|r| format!("{} → {}", r.input, r.output)));
+    let inputs = computed(move || row_sig.with(|r| r.input.clone()));
+    let output = computed(move || row_sig.with(|r| r.output.clone()));
     let row_scope = computed(move || row_sig.with(|r| r.scope.clone()));
 
     let id_toggle = row_id.clone();
@@ -153,33 +159,51 @@ fn render_mapping_row(ctx: &UiContext, row_sig: ReadSignal<MappingRow>) -> AnyEl
         },
     ));
 
-    let name_col = view().flex_1().flex_grow(2.0).min_w(px(0.0)).child(
-        text(move || SharedString::from(row_name.get()))
-            .text_size(BODY_SMALL)
-            .text_color(adaptive_color(|p| p.foreground))
-            .truncate(),
-    );
-
-    let summary_col = view()
-        .flex_1()
-        .flex_grow(2.0)
-        .min_w(px(0.0))
-        .child(caption(move || SharedString::from(row_summary.get())));
-
-    let scope_col = view()
-        .test_id(&format!("mapping-scope-label-{row_id}"))
-        .label(move || SharedString::from(row_scope.get()))
+    let ctx_scope = ctx.clone();
+    let name_col = view()
         .w(rems(10.0))
         .flex_shrink_0()
-        .tooltip(reactive_tooltip(move || {
-            SharedString::from(row_scope.get())
-        }))
+        .gap(rems(0.125))
         .child(
-            text(move || SharedString::from(row_scope.get()))
+            text(move || SharedString::from(row_name.get()))
                 .text_size(BODY_SMALL)
                 .text_color(adaptive_color(|p| p.foreground))
+                .tooltip(reactive_tooltip(move || SharedString::from(row_name.get())))
                 .truncate(),
+        )
+        .child(
+            view()
+                .test_id(&format!("mapping-scope-label-{row_id}"))
+                .label(move || {
+                    SharedString::from(ctx_scope.tr_object("a11y.scope", &row_scope.get()))
+                })
+                .tooltip(reactive_tooltip(move || {
+                    SharedString::from(row_scope.get())
+                }))
+                .child(
+                    caption(move || SharedString::from(row_scope.get()))
+                        .text_size(DESCRIPTION_SMALL),
+                ),
         );
+
+    let summary_col = view()
+        .test_id(&format!("mapping-keys-{row_id}"))
+        .flex_1()
+        .min_w(px(0.0))
+        .child(dynamic(move || {
+            let inputs = inputs.get();
+            let output = output.get();
+            let label = format!(
+                "{} → {}",
+                inputs
+                    .iter()
+                    .map(|keys| keys.join("+"))
+                    .collect::<Vec<_>>()
+                    .join(" / "),
+                output.join("+")
+            );
+            key_flow(input_keys(inputs), keycaps(output)).label(SharedString::from(label))
+        }));
 
     let edit_id = format!("mapping-edit-{row_id}");
     let edit_ref = element_ref();
@@ -215,7 +239,7 @@ fn render_mapping_row(ctx: &UiContext, row_sig: ReadSignal<MappingRow>) -> AnyEl
         computed(move || SharedString::from(ctx_del_lbl.tr_object("a11y.delete", &row_name.get())));
     let id_for_del = row_id.clone();
     let ctx_del = ctx.clone();
-    let delete_btn = Button::danger()
+    let delete_btn = Button::ghost()
         .test_id(format!("mapping-delete-{row_id}"))
         .icon(IconName::Trash)
         .optional_accessibility_label(move || Some(delete_label.get()))
@@ -234,23 +258,43 @@ fn render_mapping_row(ctx: &UiContext, row_sig: ReadSignal<MappingRow>) -> AnyEl
         .child(edit_btn)
         .child(delete_btn);
 
-    Card::new()
-        .test_id(format!("mapping-{row_id}"))
-        .padding(rems(1.0))
-        .gap(rems(1.0))
-        .with_style(|v| {
-            v.flex_row()
-                .items_center()
-                .min_w(px(0.0))
-                .min_h(rems(4.0))
-                .py(rems(0.5))
-        })
+    view()
+        .test_id(&format!("mapping-{row_id}"))
+        .w_full()
+        .flex_row()
+        .items_center()
+        .min_w(px(0.0))
+        .min_h(rems(3.5))
+        .px(rems(0.75))
+        .py(rems(0.5))
+        .gap(rems(0.75))
         .child(toggle_switch)
         .child(name_col)
         .child(summary_col)
-        .child(scope_col)
         .child(actions_col)
         .into_element()
+}
+
+fn input_keys(inputs: Vec<Vec<String>>) -> View {
+    view()
+        .w_full()
+        .gap(rems(0.375))
+        .children(inputs.into_iter().map(keycaps))
+}
+
+fn key_flow(inputs: impl IntoElement, output: impl IntoElement) -> View {
+    view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .gap(rems(0.75))
+        .child(view().flex_1().min_w(px(0.0)).child(inputs))
+        .child(
+            icon(IconName::ArrowRight)
+                .size(rems(1.0))
+                .color(adaptive_color(|p| p.muted_foreground)),
+        )
+        .child(view().flex_1().min_w(px(0.0)).child(output))
 }
 
 fn reactive_tooltip(content: impl IntoReactive<SharedString>) -> TooltipElement {

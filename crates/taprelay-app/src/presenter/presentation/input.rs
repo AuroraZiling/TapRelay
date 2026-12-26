@@ -31,6 +31,10 @@ pub fn shortcut_labels(locale: &str, shortcut: &Shortcut) -> Vec<String> {
 }
 
 pub fn capture_preview(locale: &str, capture: &CaptureSession) -> String {
+    capture_labels(locale, capture).join("+")
+}
+
+pub fn capture_labels(locale: &str, capture: &CaptureSession) -> Vec<String> {
     let mut labels = modifier_labels(ModifierSet::from_keys(capture.preview.iter().filter_map(
         |code| match code {
             InputCode::Key(key) => Some(*key),
@@ -44,7 +48,7 @@ pub fn capture_preview(locale: &str, capture: &CaptureSession) -> String {
             .filter(|code| !matches!(code, InputCode::Key(key) if modifier(*key)))
             .map(|code| input_label(locale, *code)),
     );
-    labels.join("+")
+    labels
 }
 
 fn input_label(locale: &str, input: InputCode) -> String {

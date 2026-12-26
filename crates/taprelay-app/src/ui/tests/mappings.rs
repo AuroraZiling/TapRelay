@@ -245,6 +245,11 @@ fn mapping_shortcuts_cancel_recording_without_changing_inputs_and_remove_without
 
 #[test]
 fn searchable_output_choice_hides_mouse_modifiers_and_restores_keyboard_modifiers() {
+    let ctrl_label = if cfg!(target_os = "macos") {
+        "Control"
+    } else {
+        "Ctrl"
+    };
     let mut session = open();
     session.app.press("id:0-1").unwrap();
     session.settle();
@@ -298,7 +303,7 @@ fn searchable_output_choice_hides_mouse_modifiers_and_restores_keyboard_modifier
                     .match_texts("id:mapping-output-preview")
                     .unwrap()
                     .join(" ");
-                assert!(!preview.contains("Ctrl"));
+                assert!(!preview.contains(ctrl_label));
             }
         } else {
             for idx in 0..4 {
@@ -321,7 +326,7 @@ fn searchable_output_choice_hides_mouse_modifiers_and_restores_keyboard_modifier
                 .unwrap()
                 .join(" ");
             assert!(
-                preview.contains("Ctrl"),
+                preview.contains(ctrl_label),
                 "expected Ctrl modifier preserved in preview, got {preview:?}"
             );
         }
@@ -472,8 +477,82 @@ fn mapping_save_failure_keeps_draft_then_retry_and_delete_persist() {
 }
 
 #[test]
-fn mapping_conflict_identifies_existing_function_without_saving() {
-    let mut session = open();
+fn new_mapping_focuses_record_without_starting_and_retries_a_conflict_in_place() {
+    let mut config = super::scopes::scope_config();
+    config.options.language = Language::from_name("zh-CN").unwrap();
+    config.wizard.dismissed = true;
+    config.custom_mappings.push(CustomMapping {
+        id: 1,
+        name: "视频倍速".into(),
+        enabled: true,
+        shortcuts: vec![Shortcut::keyboard(Default::default(), 0x77)],
+        output: MappingOutput::Keyboard {
+            usage: 5,
+            modifiers: 0,
+        },
+        groups: ["video".into()].into(),
+    });
+    let mut session = open_with_config(900.0, 500.0, config, None);
+    session.app.press("id:0-1").unwrap();
+    session.settle();
+    session.app.press("id:custom-mappings").unwrap();
+    session.app.press("id:mapping-create").unwrap();
+    session.settle();
+    assert!(!session.handle.read(|c, _| c.recording()));
+    assert_eq!(
+        last_focused_command(&session),
+        node_id_by_test_id(&session, "mapping-add-input")
+    );
+    session.app.press_key("enter").unwrap();
+    session.wait_until(|c, _| c.recording());
+    session.app.press_key("f8").unwrap();
+    session.app.wait_for("id:mapping-capture-error").unwrap();
+    let error = session
+        .app
+        .screen()
+        .match_texts("id:mapping-capture-error")
+        .unwrap()
+        .join("");
+    assert!(
+        error.contains("视频倍速") && error.contains("Video"),
+        "{error}"
+    );
+    session.app.press_key("f9").unwrap();
+    session.wait_until(|c, ui| !c.recording() && ui.mapping.inputs.len() == 1);
+    assert!(
+        !session
+            .app
+            .screen()
+            .matches("id:mapping-capture-error")
+            .unwrap()
+    );
+    assert!(
+        session
+            .app
+            .screen()
+            .match_texts("id:mapping-input-preview")
+            .unwrap()
+            .join("")
+            .contains("F9")
+    );
+}
+
+#[test]
+fn mapping_conflict_rerecords_only_the_overlapping_slot_without_leaving_or_losing_the_draft() {
+    let mut config = super::scopes::scope_config();
+    config.options.language = Language::from_name("en").unwrap();
+    config.wizard.dismissed = true;
+    let play = FunctionId::MediaPlayPause;
+    let function = config.functions.get_mut(&play).unwrap();
+    function.enabled = true;
+    function
+        .shortcuts
+        .push(Shortcut::keyboard(Default::default(), 0x77));
+    config
+        .foreground_app_rules
+        .assignments
+        .insert(play, ["video".into()].into());
+    let mut session = open_with_config(900.0, 500.0, config, None);
     session.app.press("id:0-1").unwrap();
     session.settle();
     session.app.press("id:custom-mappings").unwrap();
@@ -482,48 +561,87 @@ fn mapping_conflict_identifies_existing_function_without_saving() {
         .app
         .type_text("id:mapping-name", "Duplicate")
         .unwrap();
+    session.app.press("id:mapping-scope-choice").unwrap();
+    session.app.press("id:mapping-scope-work").unwrap();
 
-    let shortcut = Shortcut::keyboard(Default::default(), 0x77);
-    session.handle.update(true, move |controller, ui| {
-        controller
-            .runtime
-            .config
-            .functions
-            .get_mut(&FunctionId::MediaPlayPause)
-            .unwrap()
-            .shortcuts
-            .push(shortcut.clone());
-        controller
-            .mapping_draft
-            .as_mut()
-            .unwrap()
-            .mapping
-            .shortcuts
-            .push(shortcut);
-        controller
-            .mapping_command(ui, "select-output", "key/5")
-            .unwrap();
-    });
-    session.settle();
-
+    for (start, key) in [
+        ("id:mapping-add-input", "f7"),
+        ("id:mapping-add-input", "f8"),
+        ("id:mapping-record-output", "f9"),
+    ] {
+        session.app.press(start).unwrap();
+        session.wait_until(|c, _| c.recording());
+        session.app.press_key(key).unwrap();
+        session.wait_until(|c, _| !c.recording());
+    }
+    assert!(!session.app.screen().matches("id:mapping-conflict").unwrap());
+    session.app.press("id:mapping-scope-choice").unwrap();
+    session.app.press("id:mapping-scope-all").unwrap();
+    session.app.wait_for("id:mapping-conflict").unwrap();
+    let error = session
+        .app
+        .screen()
+        .match_texts("id:mapping-input-error")
+        .unwrap()
+        .join(" ");
+    for detail in ["F8", "Play / Pause", "Video"] {
+        assert!(error.contains(detail), "missing {detail}: {error}");
+    }
     session.app.press("id:mapping-save").unwrap();
     session.settle();
-
-    let (editor_open, conflict_target, has_error, mappings_empty) =
-        session.handle.read(|controller, ui| {
-            (
-                ui.mapping.editor,
-                ui.mapping.conflict_target.clone(),
-                !ui.mapping.error.is_empty(),
-                controller.runtime.config.custom_mappings.is_empty(),
-            )
-        });
-    assert!(editor_open);
-    assert_eq!(conflict_target, "function/media.play-pause");
-    assert!(session.app.screen().matches("id:mapping-conflict").unwrap());
-    assert!(mappings_empty);
+    assert!(session.handle.read(|c, ui| ui.mapping.editor
+        && !ui.mapping.error.is_empty()
+        && c.runtime.config.custom_mappings.is_empty()));
     assert!(!session.path().join("config.json").exists());
-    assert!(has_error);
+    assert_eq!(
+        last_focused_command(&session),
+        node_id_by_test_id(&session, "mapping-conflict")
+    );
+
+    for key in ["escape", "f10"] {
+        session.app.press("id:mapping-conflict").unwrap();
+        session.wait_until(|c, ui| c.recording() && ui.mapping.capture_slot == 1);
+        assert!(session.handle.read(|_, ui| ui.mapping.editor
+            && !ui.mapping.leave_open
+            && ui.mapping.name == "Duplicate"
+            && ui.mapping.selected_output.label == "F9"));
+        session.app.press_key(key).unwrap();
+        session.wait_until(|c, _| !c.recording());
+    }
+    assert!(!session.app.screen().matches("id:mapping-conflict").unwrap());
+    session.app.press("id:mapping-save").unwrap();
+    session.settle();
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    let mapping = &saved.custom_mappings[0];
+    assert_eq!(mapping.name, "Duplicate");
+    assert_eq!(
+        mapping.shortcuts,
+        [
+            Shortcut::keyboard(Default::default(), 0x76),
+            Shortcut::keyboard(Default::default(), 0x79)
+        ]
+    );
+    assert_eq!(
+        mapping.output,
+        MappingOutput::Keyboard {
+            usage: 66,
+            modifiers: 0
+        }
+    );
+    assert!(mapping.groups.is_empty());
+    assert_eq!(
+        saved.functions[&play].shortcuts,
+        [Shortcut::keyboard(Default::default(), 0x77)]
+    );
+    let keys = session
+        .app
+        .screen()
+        .match_texts(&format!("id:mapping-keys-{}", mapping.id))
+        .unwrap()
+        .join(" ");
+    for key in ["F7", "F10", "F9"] {
+        assert!(keys.contains(key), "missing {key}: {keys}");
+    }
 }
 
 #[test]

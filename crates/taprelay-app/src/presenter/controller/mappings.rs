@@ -3,6 +3,7 @@ use crate::{
     platform,
     presenter::presentation::{MappingOutputOption, MappingRow, input},
 };
+use std::collections::BTreeSet;
 use taprelay_core::{
     function::ModifierSet,
     input::MouseButton,
@@ -71,7 +72,8 @@ impl Controller {
         ui.mapping.editor = false;
         ui.mapping.saving = false;
         ui.mapping.error = "".into();
-        ui.mapping.conflict_target = "".into();
+        ui.mapping.conflict_slot = None;
+        ui.mapping.input_error.clear();
         ui.mapping.leave_open = false;
     }
 
@@ -90,12 +92,6 @@ impl Controller {
         value: &str,
     ) -> Result<()> {
         match command {
-            "conflict" => {
-                if let Some(id) = value.strip_prefix("mapping/") {
-                    return self.action(ui, Action::EditMapping, id);
-                }
-                return self.action(ui, Action::Navigate, "1");
-            }
             "cancel-capture" => {
                 self.cancel_capture()?;
                 return Ok(());
@@ -125,7 +121,6 @@ impl Controller {
         );
         self.mapping_pull(ui);
         ui.mapping.error = "".into();
-        ui.mapping.conflict_target = "".into();
         match command {
             "open" => {
                 ui.mapping.open = true;
@@ -230,35 +225,33 @@ impl Controller {
                 self.sync_mapping_draft(ui);
             }
             "save" | "save-leave" => {
-                if let Some(draft) = &self.mapping_draft
-                    && draft.mapping.name.trim().is_empty()
-                    && !draft.mapping.shortcuts.is_empty()
+                let draft = self
+                    .mapping_draft
+                    .as_ref()
+                    .context("Missing mapping draft")?;
+                let mut mapping = draft.mapping.clone();
+                mapping.name = mapping.name.trim().to_owned();
+                if mapping.name.is_empty()
+                    && let Some(input) = mapping.shortcuts.first()
+                    && mapping.output.valid()
                 {
                     let base = format!(
                         "{} → {}",
-                        input::shortcut_labels(self.locale(), &draft.mapping.shortcuts[0])
-                            .join("+"),
-                        self.mapping_output_label(draft.mapping.output)
+                        input::shortcut_labels(self.locale(), input).join("+"),
+                        self.mapping_output_label(mapping.output)
                     );
-                    let name = unique_mapping_name(&base, &self.runtime.config.custom_mappings);
-                    self.mapping_draft.as_mut().unwrap().mapping.name = name.clone();
-                    ui.mapping.name = name;
+                    mapping.name = unique_mapping_name(&base, &self.runtime.config.custom_mappings);
                 }
-                let draft = self
-                    .mapping_draft
-                    .as_mut()
-                    .context("Missing mapping draft")?;
-                draft.mapping.name = draft.mapping.name.trim().to_string();
                 let mut candidate = self.runtime.config.custom_mappings.clone();
                 if draft.new {
-                    candidate.push(draft.mapping.clone());
+                    candidate.push(mapping);
                 } else {
                     *candidate
                         .iter_mut()
                         .find(|rule| rule.id == draft.mapping.id)
-                        .context("Mapping no longer exists")? = draft.mapping.clone();
+                        .context("Mapping no longer exists")? = mapping;
                 }
-                if let Err(error) = self.validate_mappings(ui, &candidate) {
+                if let Err(error) = self.validate_mappings(&candidate) {
                     if command == "save-leave" {
                         ui.mapping.leave_open = false;
                         self.mapping_navigation = None;
@@ -291,42 +284,9 @@ impl Controller {
         Ok(())
     }
 
-    fn validate_mappings(&self, ui: &mut Presentation, candidate: &[CustomMapping]) -> Result<()> {
-        if let Some((first, second)) = mapping::conflict(
-            &self.runtime.config.functions,
-            &self.runtime.config.foreground_app_rules,
-            candidate,
-        ) {
-            let current = self
-                .mapping_draft
-                .as_ref()
-                .map(|draft| RuleId::Mapping(draft.mapping.id));
-            let target = if Some(first) == current {
-                second
-            } else {
-                first
-            };
-            ui.mapping.conflict_target = if first == second {
-                String::new()
-            } else {
-                match target {
-                    RuleId::Mapping(id) => format!("mapping/{id}"),
-                    RuleId::Function(id) => format!("function/{}", id.stable_id()),
-                }
-            };
-            let name = |id| match id {
-                RuleId::Function(id) => self.tr(function::function_definition(id).name_key),
-                RuleId::Mapping(id) => candidate
-                    .iter()
-                    .find(|mapping| mapping.id == id)
-                    .map_or_else(String::new, |mapping| mapping.name.clone()),
-            };
-            bail!(
-                "{}: {} / {}",
-                self.tr(keys::CAPTURE_DUPLICATE),
-                name(first),
-                name(second)
-            );
+    fn validate_mappings(&self, candidate: &[CustomMapping]) -> Result<()> {
+        if let Some((_, message)) = self.mapping_conflict() {
+            bail!(message);
         }
         anyhow::ensure!(
             mapping::valid(
@@ -360,7 +320,7 @@ impl Controller {
             .mapping
             .shortcuts
             .iter()
-            .map(|shortcut| input::shortcut_labels(self.locale(), shortcut).join("+"))
+            .map(|shortcut| input::shortcut_labels(self.locale(), shortcut))
             .collect();
         let mut scopes = vec![crate::presenter::presentation::ForegroundAppScopeOption {
             id: "".into(),
@@ -382,18 +342,19 @@ impl Controller {
                 ),
         );
         ui.mapping.scopes = scopes;
-        ui.mapping.scope_label = if draft.mapping.groups.is_empty() {
-            self.tr(keys::COMMON_ALL_APPS)
-        } else {
-            draft
-                .mapping
-                .groups
-                .iter()
-                .filter_map(|id| self.runtime.config.foreground_app_rules.groups.get(id))
-                .map(|group| group.name.as_str())
-                .collect::<Vec<_>>()
-                .join(" / ")
+        ui.mapping.scope_label = self.mapping_scope_label(Some(&draft.mapping.groups));
+    }
+
+    fn mapping_scope_label(&self, groups: Option<&BTreeSet<String>>) -> String {
+        let Some(groups) = groups.filter(|groups| !groups.is_empty()) else {
+            return self.tr(keys::COMMON_ALL_APPS);
         };
+        groups
+            .iter()
+            .filter_map(|id| self.runtime.config.foreground_app_rules.groups.get(id))
+            .map(|group| group.name.as_str())
+            .collect::<Vec<_>>()
+            .join(" / ")
     }
 
     pub fn sync_mapping_operation(&mut self, ui: &mut Presentation) {
@@ -464,73 +425,100 @@ impl Controller {
             .and_then(|capture| capture.error.as_ref())
             .map(|error| self.mapping_capture_error(error))
             .unwrap_or_default();
-        let input_error = self
-            .mapping_draft
-            .as_ref()
-            .and_then(|draft| {
-                draft
-                    .mapping
-                    .shortcuts
-                    .iter()
-                    .enumerate()
-                    .find_map(|(slot, shortcut)| {
-                        mapping::shortcut_conflict(
-                            &self.runtime.config.functions,
-                            &self.runtime.config.foreground_app_rules,
-                            &self.runtime.config.custom_mappings,
-                            &draft.mapping,
-                            slot,
-                            shortcut,
-                        )
-                    })
-            })
-            .map(|rule| {
-                let name = match rule {
-                    RuleId::Function(id) => self.tr(function::function_definition(id).name_key),
-                    RuleId::Mapping(id) => self
-                        .mapping_draft
-                        .as_ref()
-                        .filter(|draft| draft.mapping.id == id)
-                        .map(|draft| draft.mapping.name.clone())
-                        .or_else(|| {
-                            self.runtime
-                                .config
-                                .custom_mappings
-                                .iter()
-                                .find(|mapping| mapping.id == id)
-                                .map(|mapping| mapping.name.clone())
-                        })
-                        .unwrap_or_default(),
-                };
-                self.mapping_capture_error(&CaptureError::DuplicateMapping(name))
-            })
-            .unwrap_or_default();
-        ui.mapping.input_error = input_error;
+        let conflict = self.mapping_conflict();
+        ui.mapping.conflict_slot = conflict.as_ref().map(|(slot, _)| *slot);
+        ui.mapping.input_error = conflict.map(|(_, message)| message).unwrap_or_default();
     }
 
-    fn mapping_capture_error(&self, error: &CaptureError) -> String {
-        match error {
-            CaptureError::Invalid => self.tr(keys::CAPTURE_INVALID),
-            CaptureError::Duplicate(id) => format!(
-                "{}: {}",
-                self.tr(keys::CAPTURE_DUPLICATE),
-                self.tr(function::function_definition(*id).name_key)
+    fn mapping_conflict(&self) -> Option<(usize, String)> {
+        let draft = &self.mapping_draft.as_ref()?.mapping;
+        let config = &self.runtime.config;
+        draft
+            .shortcuts
+            .iter()
+            .enumerate()
+            .find_map(|(slot, shortcut)| {
+                let rule = mapping::shortcut_conflict(
+                    &config.functions,
+                    &config.foreground_app_rules,
+                    &config.custom_mappings,
+                    draft,
+                    slot,
+                    shortcut,
+                )?;
+                let (owner, scope) = self.conflict_owner(rule);
+                let shortcut = input::shortcut_labels(self.locale(), shortcut).join("+");
+                let message = rust_i18n::t!(
+                    keys::MAPPINGS_CONFLICT,
+                    locale = self.locale(),
+                    shortcut = shortcut,
+                    owner = owner,
+                    scope = scope
+                )
+                .into_owned();
+                Some((slot, message))
+            })
+    }
+
+    fn conflict_owner(&self, rule: RuleId) -> (String, String) {
+        let config = &self.runtime.config;
+        let (name, groups) = match rule {
+            RuleId::Function(id) => (
+                self.tr(function::function_definition(id).name_key),
+                config.foreground_app_rules.assignments.get(&id),
             ),
-            CaptureError::DuplicateMapping(name) => format!(
-                "{}: {}",
-                self.tr(keys::CAPTURE_DUPLICATE),
-                if name.trim().is_empty() {
-                    self.tr(keys::MAPPINGS_INPUT)
+            RuleId::Mapping(id) => {
+                if let Some(draft) = &self.mapping_draft
+                    && draft.mapping.id == id
+                {
+                    (
+                        self.tr(keys::MAPPINGS_THIS_MAPPING),
+                        Some(&draft.mapping.groups),
+                    )
                 } else {
-                    name.clone()
+                    let mapping = config
+                        .custom_mappings
+                        .iter()
+                        .find(|m| m.id == id)
+                        .expect("conflicting rule came from custom_mappings");
+                    (mapping.name.clone(), Some(&mapping.groups))
                 }
-            ),
-            CaptureError::Commit(error) => error.clone(),
-        }
+            }
+        };
+        (name, self.mapping_scope_label(groups))
+    }
+
+    pub(super) fn mapping_capture_error(&self, error: &CaptureError) -> String {
+        let rule = match error {
+            CaptureError::Invalid => return self.tr(keys::CAPTURE_INVALID),
+            CaptureError::Commit(error) => return error.clone(),
+            CaptureError::Duplicate(id) => RuleId::Function(*id),
+            CaptureError::DuplicateMapping(name) => {
+                let id = self
+                    .runtime
+                    .config
+                    .custom_mappings
+                    .iter()
+                    .find(|m| m.name == *name)
+                    .map(|m| m.id)
+                    .or_else(|| self.mapping_draft.as_ref().map(|draft| draft.mapping.id));
+                let Some(id) = id else {
+                    return self.tr(keys::CAPTURE_INVALID);
+                };
+                RuleId::Mapping(id)
+            }
+        };
+        let (owner, scope) = self.conflict_owner(rule);
+        rust_i18n::t!(
+            keys::CAPTURE_DUPLICATE,
+            locale = self.locale(),
+            owner = owner,
+            scope = scope
+        )
+        .into_owned()
     }
 
     pub fn sync_mapping_rows(&self, ui: &mut Presentation) {
-        let rules = &self.runtime.config.foreground_app_rules;
         ui.mapping.rows = self
             .runtime
             .config
@@ -543,21 +531,10 @@ impl Controller {
                 input: mapping
                     .shortcuts
                     .iter()
-                    .map(|shortcut| input::shortcut_labels(self.locale(), shortcut).join("+"))
-                    .collect::<Vec<_>>()
-                    .join(" / "),
-                output: self.mapping_output_label(mapping.output),
-                scope: if mapping.groups.is_empty() {
-                    self.tr(keys::COMMON_ALL_APPS)
-                } else {
-                    mapping
-                        .groups
-                        .iter()
-                        .filter_map(|id| rules.groups.get(id))
-                        .map(|group| group.name.as_str())
-                        .collect::<Vec<_>>()
-                        .join(" / ")
-                },
+                    .map(|shortcut| input::shortcut_labels(self.locale(), shortcut))
+                    .collect(),
+                output: self.mapping_output_keys(mapping.output),
+                scope: self.mapping_scope_label(Some(&mapping.groups)),
             })
             .collect();
         self.sync_output_options(ui);
@@ -572,28 +549,28 @@ impl Controller {
     }
 
     pub fn mapping_output_label(&self, output: MappingOutput) -> String {
-        match output {
-            MappingOutput::Keyboard { usage, modifiers } => {
-                let key = mapping::output_keys()
-                    .iter()
-                    .find_map(|(key, value)| (*value == usage).then_some(*key))
-                    .unwrap_or(0);
-                let mut parts = input::modifier_labels(ModifierSet {
-                    ctrl: modifiers & 1 != 0,
-                    shift: modifiers & 2 != 0,
-                    alt: modifiers & 4 != 0,
-                    win: modifiers & 8 != 0,
-                });
-                for part in &mut parts {
-                    if part == "Win" {
-                        *part = "Win / Command".into();
-                    }
-                }
-                parts.push(platform::key_name(key));
-                parts.join("+")
+        let mut keys = self.mapping_output_keys(output);
+        for key in &mut keys {
+            if key == "Win" {
+                *key = "Win / Command".into();
             }
-            MappingOutput::Mouse { button } => input::mouse_button_label(self.locale(), button),
         }
+        keys.join("+")
+    }
+
+    fn mapping_output_keys(&self, output: MappingOutput) -> Vec<String> {
+        let mut keys = if let MappingOutput::Keyboard { modifiers, .. } = output {
+            input::modifier_labels(ModifierSet {
+                ctrl: modifiers & 1 != 0,
+                shift: modifiers & 2 != 0,
+                alt: modifiers & 4 != 0,
+                win: modifiers & 8 != 0,
+            })
+        } else {
+            Vec::new()
+        };
+        keys.push(output_option(self.locale(), output).label);
+        keys
     }
 }
 

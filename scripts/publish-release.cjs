@@ -17,14 +17,16 @@ function releaseAssets(directory, version) {
     for (const channel of ['win', 'osx-arm64', 'osx-x64']) {
         const feed = `releases.${channel}.json`;
         const { Assets: entries } = JSON.parse(read(feed));
-        const full = entries?.[0];
+        const full = Array.isArray(entries) && entries.length === 1 ? entries[0] : undefined;
         const suffix = channel === 'win' ? '' : `-${channel}`;
-        if (entries?.length !== 1 || full?.Type !== 'Full' || full.PackageId !== 'TapRelay' ||
-            full.Version !== version || full.FileName !== `TapRelay-${version}${suffix}-full.nupkg`) {
+        if (full?.Type !== 'Full' || full.PackageId !== 'TapRelay' ||
+            full.Version !== version || full.FileName !== `TapRelay-${version}${suffix}-full.nupkg` ||
+            !Number.isSafeInteger(full.Size) || full.Size <= 0 ||
+            typeof full.SHA256 !== 'string' || !/^[a-f\d]{64}$/i.test(full.SHA256)) {
             throw new Error(`Expected one TapRelay ${version} full package in ${feed}.`);
         }
         const data = read(full.FileName);
-        if (data.length !== full.Size || createHash('sha256').update(data).digest('hex') !== full.SHA256?.toLowerCase()) {
+        if (data.length !== full.Size || createHash('sha256').update(data).digest('hex') !== full.SHA256.toLowerCase()) {
             throw new Error(`${full.FileName} does not match ${feed}.`);
         }
     }

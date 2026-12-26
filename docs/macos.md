@@ -1,6 +1,6 @@
 # Build on macOS
 
-Requires macOS 13 or later, rustup, and Xcode Command Line Tools.
+Requires macOS 14 or later, rustup, and Xcode Command Line Tools.
 The Rust toolchain is pinned in `rust-toolchain.toml`.
 
 ## Local build

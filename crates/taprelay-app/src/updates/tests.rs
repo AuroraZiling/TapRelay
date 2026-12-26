@@ -254,3 +254,20 @@ fn changelog_retains_both_languages_and_falls_back_on_invalid_responses() {
     assert!(notes::at(&base, "v1.10.0").is_none());
     assert_eq!(requests.try_recv().unwrap(), "/api/changelog/v1.10.0/");
 }
+
+#[test]
+fn macos_updates_use_the_installed_channel_for_both_feed_and_package() {
+    for channel in ["osx-arm64", "osx-x64"] {
+        let mut data = feed();
+        let package = format!("TapRelay-1.10.0-{channel}-full.nupkg");
+        data["Assets"][0]["FileName"] = package.clone().into();
+        let (base, requests) = server(vec![data.to_string().into_bytes()]);
+        let target =
+            available(check_feed(&base, channel, Delivery::Installed, "0.5.0", None).unwrap());
+        assert_eq!(
+            requests.try_recv().unwrap(),
+            format!("/latest/download/releases.{channel}.json")
+        );
+        assert_eq!(target.asset.FileName, package);
+    }
+}

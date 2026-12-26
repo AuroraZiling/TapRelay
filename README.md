@@ -33,7 +33,7 @@
 
 ## 🖥️ Requirements
 
-- Windows x64, or a Mac running macOS 13 or later.
+- Windows x64, or a Mac running macOS 14 or later.
 - A Bluetooth adapter and driver that support Bluetooth Low Energy (BLE) peripheral mode.
 - A receiver that accepts media controls over BLE HID.
 - For custom mappings and passthrough, the receiver must also support the corresponding Bluetooth HID keyboard or mouse input.

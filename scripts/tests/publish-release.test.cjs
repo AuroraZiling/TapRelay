@@ -28,7 +28,24 @@ function fixture(t) {
 test('rejects a replaced payload before publishing its original feed', t => {
     const dir = fixture(t);
     fs.writeFileSync(path.join(dir, 'TapRelay-1.0.0-osx-arm64-full.nupkg'), 'different');
-    assert.throws(() => releaseAssets(dir, '1.0.0'), /does not match releases.osx-arm64.json/);
+    assert.throws(() => releaseAssets(dir, '1.0.0'), /does not match releases\.osx-arm64\.json/);
+});
+
+test('requires current macOS feeds for both architectures', t => {
+    const dir = fixture(t);
+    const arm = path.join(dir, 'releases.osx-arm64.json');
+    const original = fs.readFileSync(arm);
+    fs.copyFileSync(path.join(dir, 'releases.osx-x64.json'), arm);
+    assert.throws(() => releaseAssets(dir, '1.0.0'), /releases\.osx-arm64\.json/);
+    for (const invalid of [{ Version: '0.5.0' }, { Size: 0 }, { SHA256: '' }]) {
+        const feed = JSON.parse(original);
+        Object.assign(feed.Assets[0], invalid);
+        fs.writeFileSync(arm, JSON.stringify(feed));
+        assert.throws(() => releaseAssets(dir, '1.0.0'), /releases\.osx-arm64\.json/);
+    }
+    fs.writeFileSync(arm, original);
+    fs.unlinkSync(path.join(dir, 'releases.osx-x64.json'));
+    assert.throws(() => releaseAssets(dir, '1.0.0'), /releases\.osx-x64\.json/);
 });
 
 const context = { repo: { owner: 'owner', repo: 'TapRelay' }, sha: 'commit' };
@@ -47,7 +64,10 @@ test('resumes a draft and publishes only after all ten assets are uploaded', asy
         listReleases() {},
         listReleaseAssets() {},
         deleteReleaseAsset: async ({ asset_id }) => assert.equal(asset_id, 2),
-        uploadReleaseAsset: async ({ name }) => uploaded.push(name),
+        uploadReleaseAsset: async ({ name, data }) => {
+            assert.deepEqual(data, fs.readFileSync(path.join(dir, name)));
+            uploaded.push(name);
+        },
         updateRelease: async ({ draft }) => {
             assert.equal(draft, false);
             assert.deepEqual(uploaded.toSorted(), fs.readdirSync(dir).sort());

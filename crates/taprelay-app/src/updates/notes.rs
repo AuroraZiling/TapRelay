@@ -4,26 +4,26 @@ use serde::Deserialize;
 use super::{Target, text};
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub(crate) struct Notes {
-    pub(crate) en: LocalizedNotes,
-    pub(crate) zh: LocalizedNotes,
+pub struct Notes {
+    pub en: LocalizedNotes,
+    pub zh: LocalizedNotes,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub(crate) struct LocalizedNotes {
-    pub(crate) fallback: bool,
-    pub(crate) blocks: Vec<NoteBlock>,
+pub struct LocalizedNotes {
+    pub fallback: bool,
+    pub blocks: Vec<NoteBlock>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-pub(crate) struct NoteBlock {
-    pub(crate) kind: NoteKind,
-    pub(crate) text: String,
+pub struct NoteBlock {
+    pub kind: NoteKind,
+    pub text: String,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum NoteKind {
+pub enum NoteKind {
     Added,
     Fixed,
     Improved,

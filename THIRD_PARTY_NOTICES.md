@@ -12,9 +12,12 @@ in this project, and components with special attribution requirements.
 - Source: [Lucide](https://github.com/lucide-icons/lucide), including icons derived
   from [Feather](https://github.com/feathericons/feather), supplied by
   [GPUI Kit Assets](https://github.com/longbridge/gpui-kit/tree/v0.11.0) 0.11.0.
-- Paths: icons embedded by `gpui_kit::assets::AllAssets`; the ScreenShare path in
-  `crates/taprelay-windows/src/overlay.rs` is drawn with Direct2D.
-- Modifications: the overlay converts the original 24-unit SVG geometry to native drawing commands.
+- Paths: 53 SVG icons vendored in `crates/taprelay-ui/assets/icons/*.svg`; the ScreenShare path in
+  `crates/taprelay-windows/src/overlay.rs` and `crates/taprelay-macos/src/overlay.rs` is drawn natively.
+- Modifications: `crates/taprelay-ui/assets/icons/*.svg` are copied from GPUI Kit Assets 0.11.0,
+  with `fill="#000000"` changed to `fill="currentColor"` in the four `window-*.svg` caption icons
+  so they follow theme colors; the native overlays convert the original 24-unit SVG geometry to
+  native drawing commands.
 - License: ISC for Lucide; MIT for the Feather-derived icons.
 
 ```text
@@ -63,21 +66,38 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-## GPUI Windows backend
+## Catppuccin color palette
 
-- Source: [`gpui-pre-windows` 0.3.14](https://crates.io/crates/gpui-pre-windows/0.3.14),
-  a snapshot of Zed's `gpui_windows` at
-  [`f126950f9d3b62666f97437ae5d4ccac2272c4db`](https://github.com/zed-industries/zed/tree/f126950f9d3b62666f97437ae5d4ccac2272c4db/crates/gpui_windows).
-- Path: `vendor/gpui-pre-windows/`.
-- License: Apache-2.0; the upstream license is retained in
-  `vendor/gpui-pre-windows/LICENSE-APACHE`.
-- Modifications: renderer adapter metadata is obtained from the created D3D11
-  device instead of the requested adapter, so `Window::gpu_specs()` reports the
-  actual software-rendering state after an external override. Device creation
-  uses WARP software rendering by default instead of enumerating hardware
-  adapters, with no configuration switch. Feature checks and shaders are
-  unchanged. Regression tests cover default WARP creation and actual-device
-  metadata.
+- Source: [Catppuccin](https://github.com/catppuccin/catppuccin) (Latte and Macchiato palettes).
+- Paths: `crates/taprelay-ui/src/theme.rs`.
+- Modifications: `crates/taprelay-ui/src/theme.rs` translates the Catppuccin Latte and Macchiato
+  palettes into Rust `Hsla` constants with WCAG AA contrast overrides, Windows 11 Mica shell wash
+  alpha tokens, and app-specific semantic accent colors.
+- License: MIT.
+
+```text
+MIT License
+
+Copyright (c) 2021 Catppuccin
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
 
 ## Velopack installer and updater
 

@@ -4,7 +4,7 @@
 
 use crate::{
     config::{Config, Device},
-    platform::{self, InputSource, Transport},
+    platform::{self, InputSource, SharedCancelRect, Transport},
     runtime::commands::{BindingCommand, CaptureTarget},
 };
 use anyhow::{Context, Result};
@@ -21,14 +21,13 @@ use tokio::sync::{mpsc, oneshot};
 
 mod bindings;
 mod capture;
-pub(crate) mod commands;
+pub mod commands;
 mod connection;
-pub(crate) mod passthrough;
-#[cfg(test)]
+pub mod passthrough;
 mod test_input;
-pub(crate) mod worker;
+pub mod worker;
 
-pub use capture::{CaptureError, CaptureKind, CapturePhase, CaptureSession};
+pub use capture::{CaptureCancelRect, CaptureError, CaptureKind, CapturePhase, CaptureSession};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum TestStatus {
@@ -67,6 +66,8 @@ pub struct Runtime {
     sender: mpsc::Sender<RoutedInput>,
     capture_state: InputState,
     recorder: Recorder,
+    cancel_rect: SharedCancelRect,
+    cancel_pointer_active: bool,
     pub window_keys: Vec<InputEvent>,
     epoch: Instant,
     required_generation: u64,
@@ -85,16 +86,78 @@ pub struct Runtime {
 }
 
 impl Runtime {
-    #[cfg(test)]
-    pub(crate) fn set_headless_transport(&mut self, transport: Box<dyn Transport>) {
+    pub fn set_headless_transport(&mut self, transport: Box<dyn Transport>) {
         self.transport = Some(transport);
     }
 
-    #[cfg(test)]
-    pub(crate) fn headless_tick(&mut self) {
+    pub fn headless_tick(&mut self) {
         self.input = Some(Box::new(test_input::FakeInput(None)));
         self.tick_with_capture_context(true, false);
         self.input = Some(Box::new(test_input::FakeInput(None)));
+    }
+
+    pub(crate) fn bind_cancel_rect(&mut self, cancel_rect: SharedCancelRect) {
+        self.cancel_rect = cancel_rect;
+        if let Some(input) = &self.input {
+            input.set_capture_cancel_rect(self.capture_cancel_rect());
+        }
+    }
+
+    pub fn set_capture_cancel_rect(&self, rect: Option<CaptureCancelRect>) {
+        *self.cancel_rect.lock().unwrap_or_else(|e| e.into_inner()) =
+            rect.map(CaptureCancelRect::as_tuple);
+        if let Some(input) = &self.input {
+            input.set_capture_cancel_rect(rect);
+        }
+    }
+
+    pub fn capture_cancel_rect(&self) -> Option<CaptureCancelRect> {
+        self.cancel_rect
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map(CaptureCancelRect::from_tuple)
+    }
+
+    pub fn observe_pointer_edge(
+        &mut self,
+        button: taprelay_core::input::MouseButton,
+        down: bool,
+        x: i32,
+        y: i32,
+        captured: Instant,
+    ) {
+        if self.cancel_pointer_active {
+            if button == taprelay_core::input::MouseButton::Left && !down {
+                self.cancel_pointer_active = false;
+            }
+            return;
+        }
+        if self.recording()
+            && button == taprelay_core::input::MouseButton::Left
+            && down
+            && self
+                .capture_cancel_rect()
+                .is_some_and(|rect| rect.contains(x, y))
+        {
+            self.cancel_pointer_active = true;
+            let _ = self.sender.try_send(RoutedInput::Edge {
+                event: InputEvent {
+                    code: InputCode::Key(0x1b),
+                    down: true,
+                    captured,
+                },
+                result: RouteResult::default(),
+            });
+            return;
+        }
+        let _ = self.sender.try_send(RoutedInput::Edge {
+            event: InputEvent {
+                code: InputCode::Mouse(button),
+                down,
+                captured,
+            },
+            result: RouteResult::default(),
+        });
     }
 
     pub fn passthrough_epoch(&self) -> u64 {
@@ -146,6 +209,8 @@ impl Runtime {
             sender,
             capture_state: InputState::default(),
             recorder: Recorder::default(),
+            cancel_rect: SharedCancelRect::default(),
+            cancel_pointer_active: false,
             window_keys: vec![],
             epoch: Instant::now(),
             required_generation: 0,
@@ -170,7 +235,10 @@ impl Runtime {
             self.discard_events();
             self.capture_state = InputState::default();
             self.epoch = Instant::now();
-            self.input = Some(platform::input(self.sender.clone())?);
+            self.input = Some(platform::input_with_cancel_rect(
+                self.sender.clone(),
+                self.cancel_rect.clone(),
+            )?);
         }
         Ok(())
     }
@@ -337,6 +405,8 @@ impl Runtime {
         self.invalidate(RouterReason::ApplicationExit);
         self.listening = false;
         self.capture = None;
+        *self.cancel_rect.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.cancel_pointer_active = false;
         self.input.take();
         self.state.ready = false;
     }
@@ -529,7 +599,11 @@ impl Runtime {
             pending.push(input);
         }
         let window_keys = std::mem::take(&mut self.window_keys);
-        if self.recording() {
+        let direct_hook = self
+            .input
+            .as_ref()
+            .is_some_and(|input| input.captures_keyboard_directly());
+        if self.recording() && !direct_hook {
             pending.extend(window_keys.into_iter().map(|event| RoutedInput::Edge {
                 event,
                 result: RouteResult::default(),
@@ -543,6 +617,10 @@ impl Runtime {
                         continue;
                     }
                     if self.recording() {
+                        if event.code == InputCode::Key(0x1b) && event.down {
+                            self.finish_recording();
+                            continue;
+                        }
                         if self.capture_waiting() {
                             continue;
                         }
@@ -550,10 +628,6 @@ impl Runtime {
                             .capture
                             .as_ref()
                             .is_some_and(|capture| capture.kind == CaptureKind::MappingOutput);
-                        if event.code == InputCode::Key(0x1b) && event.down {
-                            self.finish_recording();
-                            continue;
-                        }
                         if output
                             && matches!(event.code, InputCode::Key(key) if taprelay_core::input::modifier(key))
                         {

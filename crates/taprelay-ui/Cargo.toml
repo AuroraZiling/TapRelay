@@ -1,0 +1,15 @@
+[package]
+name = "taprelay-ui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+nsh-core.workspace = true
+nsh-base.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+
+[dev-dependencies]
+nsh-engine.workspace = true
+nsh-testing.workspace = true

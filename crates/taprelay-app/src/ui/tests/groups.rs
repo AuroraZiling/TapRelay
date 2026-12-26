@@ -1,0 +1,427 @@
+use std::path::PathBuf;
+
+use crate::{config::Config, presenter::controller::Shell};
+use nsh_core::{Command, NodeId};
+use taprelay_core::{
+    foreground_app::ForegroundAppGroup,
+    function::{FunctionId, Shortcut},
+    mapping::{CustomMapping, MappingOutput},
+};
+
+use super::support::{TestSession, open, open_with_config};
+use crate::ui::context::UiCommand;
+
+fn node_id_by_test_id(session: &TestSession, test_id: &str) -> Option<NodeId> {
+    session
+        .app
+        .screen()
+        .layout_nodes()
+        .into_iter()
+        .find(|node| !node.hidden && node.test_id.as_deref() == Some(test_id))
+        .map(|node| node.id)
+}
+
+fn last_focused_command(session: &TestSession) -> Option<NodeId> {
+    session
+        .app
+        .screen()
+        .commands()
+        .iter()
+        .rev()
+        .find_map(|(id, cmd)| matches!(cmd, Command::Focus | Command::FocusInPlace).then_some(*id))
+}
+
+fn check_used_group_delete(mapping: bool) {
+    let mut config = Config::default();
+    config.foreground_app_rules.groups.insert(
+        "work".into(),
+        ForegroundAppGroup {
+            name: "Work".into(),
+            foreground_apps: vec!["editor.exe".into()],
+        },
+    );
+    if mapping {
+        config.custom_mappings.push(CustomMapping {
+            id: 1,
+            name: "Speed".into(),
+            enabled: false,
+            shortcuts: vec![Shortcut::keyboard(Default::default(), 0x77)],
+            output: MappingOutput::Keyboard {
+                usage: 5,
+                modifiers: 0,
+            },
+            groups: ["work".to_owned()].into_iter().collect(),
+        });
+    } else {
+        config.foreground_app_rules.assignments.insert(
+            FunctionId::MediaPlayPause,
+            ["work".to_owned()].into_iter().collect(),
+        );
+    }
+
+    let mut session = open_with_config(900.0, 500.0, config, None);
+    session.settle();
+    session.app.press("id:0-2").unwrap();
+    session.settle();
+    session.app.press("id:group-delete-work").unwrap();
+
+    let (confirming_delete, warning) = session.handle.read(|_, ui| {
+        (
+            ui.groups.confirming_delete,
+            ui.groups.deletion_warning.clone(),
+        )
+    });
+    assert!(confirming_delete);
+    assert!(
+        session
+            .app
+            .screen()
+            .matches("id:group-delete-dialog")
+            .unwrap()
+    );
+    if mapping {
+        assert!(
+            warning.contains("Speed"),
+            "expected mapping name in warning, got {warning:?}"
+        );
+    }
+
+    session
+        .app
+        .press("id:group-delete-dialog >> id:dialog-cancel")
+        .unwrap();
+    assert!(session.handle.read(|controller, _| {
+        controller
+            .runtime
+            .config
+            .foreground_app_rules
+            .groups
+            .contains_key("work")
+    }));
+
+    session.app.press("id:group-delete-work").unwrap();
+    session.app.press("id:dialog-delete").unwrap();
+    session.settle();
+
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert!(saved.foreground_app_rules.groups.is_empty());
+    assert!(saved.foreground_app_rules.assignments.is_empty());
+    if mapping {
+        assert!(saved.custom_mappings[0].groups.is_empty());
+    }
+}
+
+#[test]
+fn deleting_a_group_used_by_a_function_requires_confirmation() {
+    check_used_group_delete(false);
+}
+
+#[test]
+fn deleting_a_group_used_by_a_disabled_mapping_requires_confirmation() {
+    check_used_group_delete(true);
+}
+
+#[test]
+fn deleting_an_unused_group_keeps_it_on_save_failure_and_allows_retry() {
+    let mut session = open();
+    session.settle();
+    session.app.press("id:0-2").unwrap();
+    session.settle();
+    session.app.press("id:group-create").unwrap();
+    session.app.clear("id:group-name").unwrap();
+    session.app.type_text("id:group-name", "Unused").unwrap();
+    session.app.press("id:group-save").unwrap();
+    session.settle();
+
+    let id = session.handle.read(|_, ui| ui.groups.groups[0].id.clone());
+    let delete_selector = format!("id:group-delete-{id}");
+    let rules = session
+        .handle
+        .read(|controller, _| controller.runtime.config.foreground_app_rules.clone());
+    let config_path = session.path().join("config.json");
+    let bad_path = session.path().to_path_buf();
+
+    session.handle.update(false, move |controller, _| {
+        controller.path = bad_path;
+    });
+    session.app.press(&delete_selector).unwrap();
+    assert!(!session.handle.read(|_, ui| ui.groups.confirming_delete));
+    session.settle();
+
+    assert!(session.app.screen().matches(&delete_selector).unwrap());
+    assert!(session.app.screen().matches("id:groups-error").unwrap());
+    assert!(!session.handle.read(|_, ui| ui.groups.error.is_empty()));
+    assert_eq!(
+        session
+            .handle
+            .read(|controller, _| controller.runtime.config.foreground_app_rules.clone()),
+        rules
+    );
+    assert_eq!(
+        Config::load(&config_path).unwrap().foreground_app_rules,
+        rules
+    );
+
+    let good_path = config_path.clone();
+    session.handle.update(false, move |controller, _| {
+        controller.path = good_path;
+    });
+    session.app.press(&delete_selector).unwrap();
+    session.settle();
+
+    assert!(
+        Config::load(&config_path)
+            .unwrap()
+            .foreground_app_rules
+            .groups
+            .is_empty()
+    );
+    assert!(session.handle.read(|_, ui| ui.groups.error.is_empty()));
+}
+
+#[test]
+fn browsing_an_executable_is_async_and_handles_cancel_invalid_and_selected_paths() {
+    let invalid_path = if cfg!(target_os = "macos") {
+        "/tmp/notes.txt"
+    } else {
+        r"C:\Apps\notes.txt"
+    };
+    let valid_path = if cfg!(target_os = "macos") {
+        "/Applications/Editor.app"
+    } else {
+        r"C:\Apps\Editor.exe"
+    };
+
+    let mut session = open();
+    session.settle();
+    session.app.press("id:0-2").unwrap();
+    session.settle();
+    session.app.press("id:group-create").unwrap();
+
+    session.app.on_open_dialog(Vec::new()).unwrap();
+    session.app.press("id:group-browse").unwrap();
+    session.settle();
+    let (apps_len, err_empty) = session.handle.read(|_, ui| {
+        (
+            ui.groups.foreground_apps.len(),
+            ui.groups.form_error.is_empty(),
+        )
+    });
+    assert_eq!(apps_len, 0);
+    assert!(err_empty);
+
+    session
+        .app
+        .on_open_dialog(vec![PathBuf::from(invalid_path)])
+        .unwrap();
+    session.app.press("id:group-browse").unwrap();
+    session.settle();
+    let (apps_len, err_empty) = session.handle.read(|_, ui| {
+        (
+            ui.groups.foreground_apps.len(),
+            ui.groups.form_error.is_empty(),
+        )
+    });
+    assert_eq!(apps_len, 0);
+    assert!(!err_empty);
+
+    session
+        .app
+        .on_open_dialog(vec![PathBuf::from(valid_path)])
+        .unwrap();
+    session.app.press("id:group-browse").unwrap();
+    session.settle();
+    let (apps_len, picked_path, choosing_running, err_empty) = session.handle.read(|_, ui| {
+        (
+            ui.groups.foreground_apps.len(),
+            ui.groups
+                .foreground_apps
+                .first()
+                .map(|app| app.path.clone())
+                .unwrap_or_default(),
+            ui.groups.choosing_running,
+            ui.groups.form_error.is_empty(),
+        )
+    });
+    assert_eq!(apps_len, 1);
+    assert_eq!(picked_path, valid_path);
+    assert!(!choosing_running);
+    assert!(err_empty);
+    assert_eq!(session.app.screen().file_requests().len(), 3);
+
+    session.app.press("id:group-save").unwrap();
+    session.settle();
+
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    let saved_group = saved.foreground_app_rules.groups.values().next().unwrap();
+    assert_eq!(saved_group.foreground_apps, [valid_path]);
+}
+
+#[test]
+fn a_late_file_picker_result_does_not_change_another_group_editor() {
+    let stale_path = if cfg!(target_os = "macos") {
+        "/Applications/OldEditor.app"
+    } else {
+        r"C:\Apps\OldEditor.exe"
+    };
+
+    let mut session = open();
+    session
+        .app
+        .on_open_dialog(vec![PathBuf::from(stale_path)])
+        .unwrap();
+    session.app.press("id:0-2").unwrap();
+    session.settle();
+    session.app.press("id:group-create").unwrap();
+
+    // Queue `browse`, `cancel`, and a fresh `create` on the engine thread before `Headless` drains
+    // the resulting `FileRequest` batch so the picker answer resolves against the new editor session.
+    session
+        .handle
+        .dispatch(UiCommand::Group("browse", String::new()));
+    session
+        .handle
+        .dispatch(UiCommand::Group("cancel", String::new()));
+    session
+        .handle
+        .dispatch(UiCommand::Group("create", String::new()));
+    session.settle();
+
+    assert_eq!(session.app.screen().file_requests().len(), 1);
+    let (editor_open, apps_empty) = session
+        .handle
+        .read(|_, ui| (ui.groups.editor_open, ui.groups.foreground_apps.is_empty()));
+    assert!(editor_open);
+    assert!(apps_empty);
+}
+
+#[test]
+fn invalid_group_name_stays_in_editor_and_save_persists() {
+    let mut session = open();
+    session.settle();
+    session.app.press("id:0-2").unwrap();
+    session.settle();
+    session.app.press("id:group-create").unwrap();
+    session.app.clear("id:group-name").unwrap();
+    session.app.type_text("id:group-name", "Games").unwrap();
+
+    session.app.clear_commands();
+    session.app.press("id:group-save").unwrap();
+    session.settle();
+
+    assert_eq!(
+        last_focused_command(&session),
+        node_id_by_test_id(&session, "group-create")
+    );
+    let id = session.handle.read(|_, ui| ui.groups.groups[0].id.clone());
+    let edit_test_id = format!("group-edit-{id}");
+    let edit_selector = format!("id:{edit_test_id}");
+
+    session.app.press(&edit_selector).unwrap();
+    session.app.clear("id:group-name").unwrap();
+    session.app.clear_commands();
+    session.app.submit("id:group-name").unwrap();
+
+    let (editor_open, has_error) = session
+        .handle
+        .read(|_, ui| (ui.groups.editor_open, !ui.groups.form_error.is_empty()));
+    assert!(editor_open);
+    assert!(has_error);
+    assert!(session.app.screen().matches("id:group-form-error").unwrap());
+    assert_eq!(
+        last_focused_command(&session),
+        node_id_by_test_id(&session, "group-name")
+    );
+
+    session.app.type_text("id:group-name", "Work").unwrap();
+    session.app.clear_commands();
+    session.app.press("id:group-save").unwrap();
+    session.settle();
+
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert_eq!(saved.foreground_app_rules.groups[&id].name, "Work");
+    assert_eq!(
+        last_focused_command(&session),
+        node_id_by_test_id(&session, &edit_test_id)
+    );
+
+    session.app.press_key("enter").unwrap();
+    assert!(session.handle.read(|_, ui| ui.groups.editor_open));
+
+    session.app.clear_commands();
+    session.app.press_key("escape").unwrap();
+    session.settle();
+    assert!(!session.handle.read(|_, ui| ui.groups.editor_open));
+    assert_eq!(
+        last_focused_command(&session),
+        node_id_by_test_id(&session, &edit_test_id)
+    );
+
+    session.app.press("id:group-create").unwrap();
+    session.app.clear_commands();
+    session.app.press("id:group-cancel").unwrap();
+    session.settle();
+    assert_eq!(
+        last_focused_command(&session),
+        node_id_by_test_id(&session, "group-create")
+    );
+}
+
+#[test]
+fn creates_selects_removes_and_deletes_an_application_group_through_controls() {
+    let running_path = if cfg!(target_os = "macos") {
+        "/Applications/Editor.app"
+    } else {
+        r"C:\Apps\Editor.exe"
+    };
+
+    let mut session = open();
+    session.settle();
+    session.handle.update(false, move |controller, _| {
+        let Shell::Headless { running_apps, .. } = &mut controller.desktop else {
+            unreachable!()
+        };
+        running_apps.push(running_path.into());
+    });
+
+    session.app.press("id:0-2").unwrap();
+    session.settle();
+    session.app.press("id:group-create").unwrap();
+    session.app.clear("id:group-name").unwrap();
+    session
+        .app
+        .type_text("id:group-name", "Editors 中文")
+        .unwrap();
+
+    let app_row_selector = format!("id:group-app-{running_path}");
+    session.app.press(&app_row_selector).unwrap();
+    assert!(!session.app.screen().matches(&app_row_selector).unwrap());
+
+    session.app.press("id:group-tab-selected").unwrap();
+    assert!(session.app.screen().matches(&app_row_selector).unwrap());
+    session.app.press(&app_row_selector).unwrap();
+    assert!(
+        session
+            .handle
+            .read(|_, ui| ui.groups.foreground_apps.is_empty())
+    );
+
+    session.app.press("id:group-tab-running").unwrap();
+    session.app.press(&app_row_selector).unwrap();
+    session.app.press("id:group-save").unwrap();
+    session.settle();
+
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    let (id, group) = saved.foreground_app_rules.groups.iter().next().unwrap();
+    assert_eq!(group.name, "Editors 中文");
+    assert_eq!(group.foreground_apps, [running_path]);
+
+    let delete_selector = format!("id:group-delete-{id}");
+    session.app.press(&delete_selector).unwrap();
+    assert!(!session.handle.read(|_, ui| ui.groups.confirming_delete));
+    session.settle();
+
+    assert!(!session.app.screen().matches(&delete_selector).unwrap());
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert!(saved.foreground_app_rules.groups.is_empty());
+}

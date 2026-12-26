@@ -12,13 +12,13 @@ use velopack::{
 
 use super::{Delivery, RELEASES, Target, platform_channel, stable_version};
 
-pub(crate) struct PreparedUpdate {
+pub struct PreparedUpdate {
     manager: UpdateManager,
     asset: Arc<VelopackAsset>,
 }
 
 impl PreparedUpdate {
-    pub(crate) fn apply(&self) -> Result<()> {
+    pub fn apply(&self) -> Result<()> {
         require_standard_user()?;
         self.manager.wait_exit_then_apply_updates(
             &*self.asset,

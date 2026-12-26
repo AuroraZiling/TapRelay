@@ -1,10 +1,16 @@
-pub(crate) fn run_hooks() {
+pub fn run_hooks() {
+    run_hooks_with_unregister(None);
+}
+
+pub fn run_hooks_with_unregister(unregister_arg: Option<&'static str>) {
+    #[cfg(not(windows))]
+    let _ = unregister_arg;
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut app = velopack::VelopackApp::build().set_auto_apply_on_startup(false);
     #[cfg(windows)]
     {
-        app = app.on_before_uninstall_fast_callback(|_| {
-            if let Err(error) = remove_installed_autostart() {
+        app = app.on_before_uninstall_fast_callback(move |_| {
+            if let Err(error) = remove_installed_autostart(unregister_arg) {
                 eprintln!("TapRelay uninstall: {error:#}");
                 std::process::exit(1);
             }
@@ -14,7 +20,7 @@ pub(crate) fn run_hooks() {
 }
 
 #[cfg(windows)]
-pub(crate) fn is_installed(executable: &std::path::Path) -> anyhow::Result<bool> {
+pub fn is_installed(executable: &std::path::Path) -> anyhow::Result<bool> {
     Ok(installed_manifest(executable)?.is_some())
 }
 
@@ -47,15 +53,21 @@ pub(crate) fn installed_manifest(
 }
 
 #[cfg(windows)]
-fn remove_installed_autostart() -> anyhow::Result<()> {
+fn remove_installed_autostart(unregister_arg: Option<&str>) -> anyhow::Result<()> {
     use crate::platform::desktop;
-    if is_installed(&std::env::current_exe()?)? && desktop::autostart_enabled() {
-        desktop::set_autostart(false)?;
+    let exe = std::env::current_exe()?;
+    if is_installed(&exe)? {
+        if desktop::autostart_enabled() {
+            desktop::set_autostart(false)?;
+        }
+        if let Some(arg) = unregister_arg {
+            let _ = std::process::Command::new(&exe).arg(arg).status();
+        }
     }
     Ok(())
 }
 
-pub(crate) fn app_directory() -> anyhow::Result<std::path::PathBuf> {
+pub fn app_directory() -> anyhow::Result<std::path::PathBuf> {
     app_directory_for(&std::env::current_exe()?)
 }
 

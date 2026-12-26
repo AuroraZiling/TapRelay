@@ -1390,3 +1390,183 @@ fn handoff_drains_accepted_hook_input_before_a_queued_listener_edit() {
     );
     assert!(!handle.listening);
 }
+
+#[test]
+fn cancel_rect_preempts_mouse_down_before_release_can_commit_left_button() {
+    let mut runtime = capture_runtime();
+    let draft = capture_mapping_draft();
+    runtime
+        .apply_binding_command(BindingCommand::BeginCustomCapture {
+            output: true,
+            slot: 2,
+            draft: draft.clone(),
+        })
+        .unwrap();
+    runtime.tick_with_capture_context(true, false);
+    let rect = CaptureCancelRect::from_hook_origin_and_points(0, 0, 100.0, 200.0, 80.0, 32.0, 1.5);
+    assert_eq!(
+        rect,
+        CaptureCancelRect {
+            left: 150,
+            top: 300,
+            right: 270,
+            bottom: 348,
+        }
+    );
+    runtime.set_capture_cancel_rect(Some(rect));
+    assert_eq!(runtime.capture_cancel_rect(), Some(rect));
+
+    let now = Instant::now();
+    runtime.observe_pointer_edge(MouseButton::Left, true, 180, 320, now);
+    runtime.observe_pointer_edge(MouseButton::Left, false, 180, 320, now);
+    runtime.tick_with_capture_context(true, false);
+    assert!(runtime.capture().is_none());
+    assert!(runtime.custom_capture_result.is_none());
+    assert_eq!(runtime.capture_cancel_rect(), None);
+
+    runtime
+        .apply_binding_command(BindingCommand::BeginCustomCapture {
+            output: true,
+            slot: 2,
+            draft,
+        })
+        .unwrap();
+    runtime.tick_with_capture_context(true, false);
+    runtime.set_capture_cancel_rect(Some(rect));
+    let later = Instant::now();
+    runtime.observe_pointer_edge(MouseButton::Left, true, 40, 40, later);
+    runtime.observe_pointer_edge(MouseButton::Left, false, 40, 40, later);
+    runtime.tick_with_capture_context(true, false);
+    assert!(runtime.capture().is_none());
+    assert_eq!(
+        runtime.custom_capture_result.as_ref().map(|r| &r.3),
+        Some(&Shortcut::mouse(ModifierSet::empty(), MouseButton::Left))
+    );
+}
+
+#[test]
+fn escape_cancels_capture_even_during_waiting_for_release_and_discards_trailing_edges() {
+    let mut runtime = capture_runtime();
+    let id = FunctionId::MediaPlayPause;
+    let original = runtime.functions.clone();
+    begin_capture(&mut runtime, id, 0);
+    runtime.tick_with_capture_context(true, true);
+    assert_eq!(
+        runtime.capture().unwrap().phase,
+        CapturePhase::WaitingForRelease
+    );
+    queue_capture_keys(
+        &mut runtime,
+        &[(0x1b, true), (0x79, true), (0x79, false)],
+        true,
+    );
+    runtime.tick_with_capture_context(true, true);
+    assert!(runtime.capture().is_none());
+    assert_eq!(runtime.functions, original);
+}
+
+#[test]
+fn direct_hook_capture_ignores_duplicate_window_keys_and_records_tab_and_enter() {
+    struct DirectHookInput;
+    impl InputSource for DirectHookInput {
+        fn captures_keyboard_directly(&self) -> bool {
+            true
+        }
+        fn is_finished(&self) -> bool {
+            false
+        }
+        fn configure(
+            &self,
+            _: &FunctionConfigs,
+            _: &[taprelay_core::mapping::CustomMapping],
+            _: &taprelay_core::foreground_app::ForegroundAppRules,
+            _: bool,
+            _: bool,
+            _: u64,
+        ) -> RouteResult {
+            RouteResult::default()
+        }
+        fn terminate(&self, _: RouterReason) -> RouteResult {
+            RouteResult::default()
+        }
+        fn replay(&self, _: taprelay_core::input_router::PhysicalInput) -> Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut runtime = capture_runtime();
+    runtime.input = Some(Box::new(DirectHookInput));
+    let draft = capture_mapping_draft();
+    for (primary, shift) in [(0x09u8, false), (0x09u8, true), (0x0du8, false)] {
+        runtime
+            .apply_binding_command(BindingCommand::BeginCustomCapture {
+                output: false,
+                slot: 0,
+                draft: draft.clone(),
+            })
+            .unwrap();
+        runtime.tick_with_capture_context(true, false);
+        runtime.window_keys.push(InputEvent {
+            code: InputCode::Key(0x79),
+            down: true,
+            captured: Instant::now(),
+        });
+        runtime.window_keys.push(InputEvent {
+            code: InputCode::Key(0x79),
+            down: false,
+            captured: Instant::now(),
+        });
+        if shift {
+            queue_capture_keys(&mut runtime, &[(0xa0, true)], true);
+        }
+        queue_capture_keys(
+            &mut runtime,
+            &[(primary, true), (primary, true), (primary, false)],
+            true,
+        );
+        if shift {
+            queue_capture_keys(&mut runtime, &[(0xa0, false)], true);
+        }
+        runtime.tick_with_capture_context(true, false);
+        assert!(runtime.capture().is_none());
+        let expected_modifiers = if shift {
+            ModifierSet::from_keys([0xa0])
+        } else {
+            ModifierSet::empty()
+        };
+        assert_eq!(
+            runtime.custom_capture_result.as_ref().map(|r| &r.3),
+            Some(&Shortcut::keyboard(expected_modifiers, primary))
+        );
+    }
+}
+
+#[test]
+fn capture_cancel_rect_preserves_mixed_dpi_physical_origin_and_quartz_points() {
+    let win_secondary =
+        CaptureCancelRect::from_hook_origin_and_points(2070, 150, 40.0, 20.0, 24.0, 24.0, 1.5);
+    assert_eq!(
+        win_secondary,
+        CaptureCancelRect {
+            left: 2130,
+            top: 180,
+            right: 2166,
+            bottom: 216,
+        }
+    );
+    assert!(win_secondary.contains(2130, 180));
+    assert!(!win_secondary.contains(3090, 180));
+
+    let mac_retina = CaptureCancelRect::from_quartz_points(1440.0, 120.0, 40.0, 20.0, 24.0, 24.0);
+    assert_eq!(
+        mac_retina,
+        CaptureCancelRect {
+            left: 1480,
+            top: 140,
+            right: 1504,
+            bottom: 164,
+        }
+    );
+    assert!(mac_retina.contains(1503, 163));
+    assert!(!mac_retina.contains(1504, 164));
+}

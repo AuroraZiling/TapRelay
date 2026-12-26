@@ -3,13 +3,10 @@ members = [
     "crates/taprelay-core",
     "crates/taprelay-windows",
     "crates/taprelay-macos",
+    "crates/taprelay-ui",
     "crates/taprelay-app",
 ]
-exclude = ["vendor/gpui-pre-windows"]
 resolver = "2"
-
-[patch.crates-io]
-gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
 
 [workspace.package]
 version = "0.1.0"
@@ -19,10 +16,17 @@ license = "GPL-3.0-only"
 
 [workspace.dependencies]
 taprelay-core = { path = "crates/taprelay-core" }
+taprelay-ui = { path = "crates/taprelay-ui" }
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["sync"] }
 tracing = "0.1.44"
+nsh-core = { git = "https://github.com/longbridge/nsh", rev = "da903ea38cfd4343dbe0fd47151e7bfbad38563a" }
+nsh-base = { git = "https://github.com/longbridge/nsh", rev = "da903ea38cfd4343dbe0fd47151e7bfbad38563a", default-features = false }
+nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "da903ea38cfd4343dbe0fd47151e7bfbad38563a", default-features = false, features = ["svg"] }
+nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "da903ea38cfd4343dbe0fd47151e7bfbad38563a", default-features = false, features = ["svg"] }
+nsh-engine = { git = "https://github.com/longbridge/nsh", rev = "da903ea38cfd4343dbe0fd47151e7bfbad38563a", default-features = false }
+nsh-testing = { git = "https://github.com/longbridge/nsh", rev = "da903ea38cfd4343dbe0fd47151e7bfbad38563a", default-features = false }
 
 [profile.dev]
 debug = "line-tables-only"

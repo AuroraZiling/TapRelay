@@ -1,8 +1,8 @@
 use crate::{
     config::{Config, Device},
-    runtime::TestStatus,
+    platform::SharedCancelRect,
     runtime::commands::BindingCommand,
-    runtime::{CaptureSession, Runtime},
+    runtime::{CaptureCancelRect, CaptureSession, Runtime, TestStatus},
 };
 use anyhow::{Context, Result};
 use std::{
@@ -123,6 +123,7 @@ pub struct RuntimeHandle {
     view: View,
     bindings_changed: bool,
     rules_saved: Option<bool>,
+    cancel_rect: SharedCancelRect,
     window_keys: Vec<InputEvent>,
     ui_input: Option<Instant>,
     notices: VecDeque<Notice>,
@@ -173,13 +174,15 @@ impl RuntimeHandle {
         Self::spawn(config, Runtime::new, Runtime::tick, 64)
     }
 
-    pub(crate) fn spawn(
+    pub fn spawn(
         config: Config,
         create: impl FnOnce(Config) -> Runtime + Send + 'static,
         tick: fn(&mut Runtime),
         capacity: usize,
     ) -> Result<Self> {
         let runtime_config = config.clone();
+        let cancel_rect = SharedCancelRect::default();
+        let worker_cancel_rect = cancel_rect.clone();
         let (commands, rx) = mpsc::sync_channel::<Request>(capacity);
         let (tx, responses) = mpsc::channel();
         let (started, ready) = mpsc::sync_channel(1);
@@ -187,6 +190,7 @@ impl RuntimeHandle {
             .name("taprelay-runtime".into())
             .spawn(move || {
                 let mut runtime = create(runtime_config);
+                runtime.bind_cancel_rect(worker_cancel_rect);
                 if started.send(View::take(&runtime)).is_err() {
                     return;
                 }
@@ -259,6 +263,7 @@ impl RuntimeHandle {
             view,
             bindings_changed: false,
             rules_saved: None,
+            cancel_rect,
             window_keys: vec![],
             ui_input: None,
             notices: VecDeque::new(),
@@ -416,6 +421,7 @@ impl RuntimeHandle {
         self.stopped = true;
         self.pending.clear();
         self.commands.take();
+        *self.cancel_rect.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.window_keys.clear();
         self.view.capture = None;
         self.view.test = TestStatus::Idle;
@@ -473,6 +479,16 @@ impl RuntimeHandle {
     }
     pub fn take_bindings_changed(&mut self) -> bool {
         std::mem::take(&mut self.bindings_changed)
+    }
+    pub fn set_capture_cancel_rect(&self, rect: Option<CaptureCancelRect>) {
+        *self.cancel_rect.lock().unwrap_or_else(|e| e.into_inner()) =
+            rect.map(CaptureCancelRect::as_tuple);
+    }
+    pub fn capture_cancel_rect(&self) -> Option<CaptureCancelRect> {
+        self.cancel_rect
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .map(CaptureCancelRect::from_tuple)
     }
     pub fn window_key(&mut self, event: InputEvent) {
         if !self.closing && !self.stopped {
@@ -603,6 +619,20 @@ impl RuntimeHandle {
             return Ok(());
         }
         self.enqueue(Kind::Shutdown, Box::new(|_| Ok(())))
+    }
+    pub fn join_timeout(&mut self, timeout: Duration) -> bool {
+        let _ = self.shutdown();
+        let deadline = Instant::now() + timeout;
+        loop {
+            self.poll();
+            if self.exited() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
     }
     pub fn stop_for_update(&mut self) -> Result<mpsc::Receiver<Result<()>>> {
         let (done, stopped) = mpsc::channel();

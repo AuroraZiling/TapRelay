@@ -1,5 +1,125 @@
 use super::*;
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CaptureCancelRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl CaptureCancelRect {
+    pub fn contains(self, x: i32, y: i32) -> bool {
+        self.left < self.right
+            && self.top < self.bottom
+            && x >= self.left
+            && x < self.right
+            && y >= self.top
+            && y < self.bottom
+    }
+
+    pub fn from_hook_origin_and_points(
+        origin_x: i32,
+        origin_y: i32,
+        local_left: f32,
+        local_top: f32,
+        width: f32,
+        height: f32,
+        points_to_hook_scale: f32,
+    ) -> Self {
+        let scale = if points_to_hook_scale.is_finite() && points_to_hook_scale > 0.0 {
+            points_to_hook_scale
+        } else {
+            1.0
+        };
+        let w = width.max(0.0);
+        let h = height.max(0.0);
+        Self {
+            left: origin_x.saturating_add((local_left * scale).round() as i32),
+            top: origin_y.saturating_add((local_top * scale).round() as i32),
+            right: origin_x.saturating_add(((local_left + w) * scale).round() as i32),
+            bottom: origin_y.saturating_add(((local_top + h) * scale).round() as i32),
+        }
+    }
+
+    pub fn from_quartz_points(
+        content_left: f32,
+        content_top: f32,
+        local_left: f32,
+        local_top: f32,
+        width: f32,
+        height: f32,
+    ) -> Self {
+        let left = content_left + local_left;
+        let top = content_top + local_top;
+        Self {
+            left: left.round() as i32,
+            top: top.round() as i32,
+            right: (left + width.max(0.0)).round() as i32,
+            bottom: (top + height.max(0.0)).round() as i32,
+        }
+    }
+
+    pub fn for_window_client_points(
+        content_origin_points: (f32, f32),
+        local_left: f32,
+        local_top: f32,
+        width: f32,
+        height: f32,
+        window_scale_factor: f32,
+    ) -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            let _ = window_scale_factor;
+            Self::from_quartz_points(
+                content_origin_points.0,
+                content_origin_points.1,
+                local_left,
+                local_top,
+                width,
+                height,
+            )
+        }
+        #[cfg(windows)]
+        {
+            if let Some(((origin_x, origin_y), dpi_scale)) =
+                crate::platform::desktop::window_client_origin_and_scale()
+            {
+                return Self::from_hook_origin_and_points(
+                    origin_x, origin_y, local_left, local_top, width, height, dpi_scale,
+                );
+            }
+            let scale = if window_scale_factor.is_finite() && window_scale_factor > 0.0 {
+                window_scale_factor
+            } else {
+                1.0
+            };
+            Self::from_hook_origin_and_points(
+                (content_origin_points.0 * scale).round() as i32,
+                (content_origin_points.1 * scale).round() as i32,
+                local_left,
+                local_top,
+                width,
+                height,
+                scale,
+            )
+        }
+    }
+
+    pub(crate) fn as_tuple(self) -> (i32, i32, i32, i32) {
+        (self.left, self.top, self.right, self.bottom)
+    }
+
+    pub(crate) fn from_tuple((left, top, right, bottom): (i32, i32, i32, i32)) -> Self {
+        Self {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CapturePhase {
     WaitingForRelease,
@@ -45,6 +165,7 @@ impl Runtime {
         self.epoch = Instant::now();
         self.recorder.reset();
         self.capture_state = InputState::default();
+        self.cancel_pointer_active = false;
         self.window_keys.clear();
         Ok(())
     }
@@ -101,6 +222,8 @@ impl Runtime {
             return;
         }
         self.capture = None;
+        *self.cancel_rect.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.cancel_pointer_active = false;
         self.configure_input();
         self.window_keys.clear();
         self.epoch = Instant::now();

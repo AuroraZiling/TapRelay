@@ -1,0 +1,277 @@
+pub mod dialog;
+pub mod editor;
+
+pub use dialog::mapping_leave_dialog_modal;
+
+use crate::presenter::presentation::MappingRow;
+use taprelay_ui::{
+    ActionAlert, Button, Card, IconName, PageScroll, RADIUS_SM_PT, adaptive_color,
+    nsh_base::{TooltipElement, tooltip},
+    nsh_core::prelude::*,
+    typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_COMPACT},
+};
+
+use crate::ui::{
+    context::{UiCommand, UiContext},
+    pages::bindings::styled_switch,
+};
+
+pub fn render_mappings(ctx: &UiContext) -> AnyElement {
+    let ui = ctx.ui;
+    let editor_open = computed(move || ui.with(|p| p.mapping.editor));
+    let ctx_editor = ctx.clone();
+    let ctx_list = ctx.clone();
+
+    view()
+        .flex_1()
+        .w_full()
+        .min_h(px(0.0))
+        .child(
+            when(editor_open, move || {
+                editor::render_mapping_editor(&ctx_editor)
+            })
+            .otherwise(move || render_mappings_list(&ctx_list)),
+        )
+        .into_element()
+}
+
+fn render_mappings_list(ctx: &UiContext) -> AnyElement {
+    let ui = ctx.ui;
+    let mapping_error = computed(move || ui.with(|p| p.mapping.error.clone()));
+    let has_error = computed(move || !mapping_error.with(String::is_empty));
+    let rows_memo = computed(move || ui.with(|p| p.mapping.rows.clone()));
+    let is_empty = computed(move || rows_memo.with(Vec::is_empty));
+
+    let ctx_empty = ctx.clone();
+    let ctx_table = ctx.clone();
+
+    view()
+        .flex_1()
+        .w_full()
+        .min_h(px(0.0))
+        .gap(rems(1.5))
+        .child(when(has_error, move || {
+            ActionAlert::error(move || SharedString::from(mapping_error.get()))
+                .test_id("mappings-error")
+        }))
+        .child(
+            when(is_empty, move || {
+                let ctx_inner = ctx_empty.clone();
+                view()
+                    .flex_1()
+                    .w_full()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        text(move || SharedString::from(ctx_inner.tr("mappings.empty")))
+                            .test_id("mappings-empty")
+                            .text_size(DESCRIPTION)
+                            .text_color(adaptive_color(|p| p.muted_foreground)),
+                    )
+            })
+            .otherwise(move || render_mappings_table(&ctx_table, rows_memo)),
+        )
+        .into_element()
+}
+
+fn render_mappings_table(ctx: &UiContext, rows_memo: Memo<Vec<MappingRow>>) -> AnyElement {
+    let ctx_h1 = ctx.clone();
+    let ctx_h2 = ctx.clone();
+    let ctx_h3 = ctx.clone();
+    let ctx_h4 = ctx.clone();
+    let ctx_h5 = ctx.clone();
+
+    let header = view()
+        .w_full()
+        .flex_row()
+        .items_center()
+        .h(rems(1.75))
+        .px(rems(1.0))
+        .gap(rems(1.0))
+        .child(
+            caption(move || SharedString::from(ctx_h1.tr("common.enabled")))
+                .w(rems(2.25))
+                .flex_shrink_0(),
+        )
+        .child(
+            caption(move || SharedString::from(ctx_h2.tr("common.description")))
+                .flex_1()
+                .flex_grow(2.0)
+                .min_w(px(0.0)),
+        )
+        .child(
+            caption(move || SharedString::from(ctx_h3.tr("common.mapping")))
+                .flex_1()
+                .flex_grow(2.0)
+                .min_w(px(0.0)),
+        )
+        .child(
+            caption(move || SharedString::from(ctx_h4.tr("common.effective_scope")))
+                .w(rems(10.0))
+                .flex_shrink_0(),
+        )
+        .child(
+            caption(move || SharedString::from(ctx_h5.tr("common.actions")))
+                .w(rems(5.0))
+                .flex_shrink_0(),
+        );
+
+    let ctx_rows = ctx.clone();
+    let list_body = view().w_full().gap(rems(0.5)).child(header).child(each(
+        rows_memo,
+        |row: &MappingRow| row.id.clone(),
+        move |row_sig, _index| render_mapping_row(&ctx_rows, row_sig),
+    ));
+
+    PageScroll::new()
+        .padding(px(0.0))
+        .gap(rems(0.5))
+        .test_id("mappings")
+        .child(list_body)
+        .into_element()
+}
+
+fn render_mapping_row(ctx: &UiContext, row_sig: ReadSignal<MappingRow>) -> AnyElement {
+    let row_id = row_sig.with_untracked(|r| r.id.clone());
+    let ui = ctx.ui;
+    let mapping_busy = computed(move || ui.with(|p| p.mapping.busy));
+
+    let row_name = computed(move || row_sig.with(|r| r.name.clone()));
+    let row_enabled = computed(move || row_sig.with(|r| r.enabled));
+    let row_summary = computed(move || row_sig.with(|r| format!("{} → {}", r.input, r.output)));
+    let row_scope = computed(move || row_sig.with(|r| r.scope.clone()));
+
+    let id_toggle = row_id.clone();
+    let ctx_toggle = ctx.clone();
+    let toggle_switch = view().w(rems(2.25)).flex_shrink_0().child(styled_switch(
+        format!("mapping-toggle-{row_id}"),
+        row_enabled,
+        mapping_busy,
+        move || Some(SharedString::from(row_name.get())),
+        move |_| {
+            ctx_toggle.dispatch(UiCommand::Mapping("toggle", id_toggle.clone()));
+        },
+    ));
+
+    let name_col = view().flex_1().flex_grow(2.0).min_w(px(0.0)).child(
+        text(move || SharedString::from(row_name.get()))
+            .text_size(BODY_SMALL)
+            .text_color(adaptive_color(|p| p.foreground))
+            .truncate(),
+    );
+
+    let summary_col = view()
+        .flex_1()
+        .flex_grow(2.0)
+        .min_w(px(0.0))
+        .child(caption(move || SharedString::from(row_summary.get())));
+
+    let scope_col = view()
+        .test_id(&format!("mapping-scope-label-{row_id}"))
+        .label(move || SharedString::from(row_scope.get()))
+        .w(rems(10.0))
+        .flex_shrink_0()
+        .tooltip(reactive_tooltip(move || {
+            SharedString::from(row_scope.get())
+        }))
+        .child(
+            text(move || SharedString::from(row_scope.get()))
+                .text_size(BODY_SMALL)
+                .text_color(adaptive_color(|p| p.foreground))
+                .truncate(),
+        );
+
+    let edit_id = format!("mapping-edit-{row_id}");
+    let edit_ref = element_ref();
+    ctx.register_element(edit_id.clone(), edit_ref);
+
+    let ctx_edit_lbl = ctx.clone();
+    let edit_label =
+        computed(move || SharedString::from(ctx_edit_lbl.tr_object("a11y.edit", &row_name.get())));
+    let ctx_edit_focus = ctx.clone();
+    let edit_focus_id = edit_id.clone();
+    let id_for_edit = row_id.clone();
+    let ctx_edit = ctx.clone();
+    let edit_btn = Button::secondary()
+        .element_ref(&edit_ref)
+        .test_id(edit_id)
+        .icon(IconName::Pencil)
+        .optional_accessibility_label(move || Some(edit_label.get()))
+        .disabled(mapping_busy)
+        .with_style(move |b| {
+            b.on_layout(move |_: &Bounds<Points>| {
+                if ctx_edit_focus.take_pending_focus(&edit_focus_id) {
+                    edit_ref.focus();
+                }
+            })
+        })
+        .on_press(move || {
+            ctx_edit.dispatch(UiCommand::Mapping("edit", id_for_edit.clone()));
+        })
+        .with_style(move |b| b.tooltip(reactive_tooltip(edit_label)));
+
+    let ctx_del_lbl = ctx.clone();
+    let delete_label =
+        computed(move || SharedString::from(ctx_del_lbl.tr_object("a11y.delete", &row_name.get())));
+    let id_for_del = row_id.clone();
+    let ctx_del = ctx.clone();
+    let delete_btn = Button::danger()
+        .test_id(format!("mapping-delete-{row_id}"))
+        .icon(IconName::Trash)
+        .optional_accessibility_label(move || Some(delete_label.get()))
+        .disabled(mapping_busy)
+        .on_press(move || {
+            ctx_del.dispatch(UiCommand::Mapping("delete", id_for_del.clone()));
+        })
+        .with_style(move |b| b.tooltip(reactive_tooltip(delete_label)));
+
+    let actions_col = view()
+        .flex_row()
+        .items_center()
+        .w(rems(5.0))
+        .gap(rems(0.5))
+        .flex_shrink_0()
+        .child(edit_btn)
+        .child(delete_btn);
+
+    Card::new()
+        .test_id(format!("mapping-{row_id}"))
+        .padding(rems(1.0))
+        .gap(rems(1.0))
+        .with_style(|v| {
+            v.flex_row()
+                .items_center()
+                .min_w(px(0.0))
+                .min_h(rems(4.0))
+                .py(rems(0.5))
+        })
+        .child(toggle_switch)
+        .child(name_col)
+        .child(summary_col)
+        .child(scope_col)
+        .child(actions_col)
+        .into_element()
+}
+
+fn reactive_tooltip(content: impl IntoReactive<SharedString>) -> TooltipElement {
+    tooltip()
+        .px(rems(0.5))
+        .py(rems(0.25))
+        .rounded(px(RADIUS_SM_PT))
+        .bg(adaptive_color(|p| p.popover))
+        .border_1()
+        .border_color(adaptive_color(|p| p.border))
+        .shadow_md()
+        .child(
+            text(content)
+                .text_size(DESCRIPTION_COMPACT)
+                .text_color(adaptive_color(|p| p.popover_foreground)),
+        )
+}
+
+fn caption(label: impl IntoReactive<SharedString>) -> Text {
+    text(label)
+        .text_size(DESCRIPTION)
+        .text_color(adaptive_color(|p| p.muted_foreground))
+        .truncate()
+}

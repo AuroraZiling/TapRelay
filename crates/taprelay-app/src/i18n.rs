@@ -27,13 +27,13 @@ pub fn resolve(id: &str) -> Option<&'static str> {
         .find(|locale| *locale == id)
 }
 
-pub fn language_options(locale_id: &str) -> Vec<crate::gui::presentation::ChoiceOption> {
-    let mut options = vec![crate::gui::presentation::ChoiceOption {
+pub fn language_options(locale_id: &str) -> Vec<crate::presenter::presentation::ChoiceOption> {
+    let mut options = vec![crate::presenter::presentation::ChoiceOption {
         label: t!("language.system", locale = locale_id).into_owned(),
         value: "system".into(),
     }];
     options.extend(locale::all().iter().map(|locale| {
-        crate::gui::presentation::ChoiceOption {
+        crate::presenter::presentation::ChoiceOption {
             label: t!(
                 format!("language.{}", locale.to_ascii_lowercase().replace('-', "_")),
                 locale = locale
@@ -69,4 +69,16 @@ pub fn platform_key(key: &str) -> &str {
     } else {
         key
     }
+}
+
+pub fn tr(locale: &str, key: &str) -> String {
+    t!(platform_key(key), locale = locale).into_owned()
+}
+
+pub fn tr_object(locale: &str, key: &str, object: &str) -> String {
+    t!(platform_key(key), locale = locale, object = object).into_owned()
+}
+
+pub fn tr_count(locale: &str, key: &str, count: usize) -> String {
+    t!(platform_key(key), locale = locale, count = count).into_owned()
 }

@@ -156,7 +156,7 @@ fn panic_handler_in(dir: std::path::PathBuf) {
 #[cfg(test)]
 mod tests;
 
-pub(crate) fn log_directory(path: &Path) -> anyhow::Result<std::path::PathBuf> {
+pub fn log_directory(path: &Path) -> anyhow::Result<std::path::PathBuf> {
     #[cfg(target_os = "macos")]
     {
         let _ = path;

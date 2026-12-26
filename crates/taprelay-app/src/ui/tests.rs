@@ -1,0 +1,18 @@
+mod accessibility;
+mod alerts;
+mod bindings;
+mod contrast;
+mod devices;
+mod environment;
+mod groups;
+mod mappings;
+mod notifications;
+mod overview;
+mod persistence;
+mod scopes;
+mod settings;
+mod shell;
+mod smoke;
+pub(super) mod support;
+mod updates;
+mod wizard;

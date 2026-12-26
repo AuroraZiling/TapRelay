@@ -1,14 +1,16 @@
-pub(crate) mod administrator;
-pub(crate) mod bluetooth_worker;
-pub(crate) mod capture_key;
-pub(crate) mod desktop;
-pub(crate) mod foreground_apps;
+pub mod administrator;
+pub mod bluetooth_worker;
+pub mod capture_key;
+pub mod desktop;
+pub mod foreground_apps;
 
 use anyhow::Result;
+pub use foreground_apps::IconPixels;
 pub use native::{
     InstanceLock,
     input::{key_name, keyboard_layout},
 };
+use std::sync::{Arc, Mutex};
 use taprelay_core::{
     command::QueuedCommand,
     function::FunctionConfigs,
@@ -23,6 +25,10 @@ pub use taprelay_windows as native;
 use tokio::sync::{mpsc, oneshot};
 
 pub trait InputSource {
+    fn captures_keyboard_directly(&self) -> bool {
+        false
+    }
+    fn set_capture_cancel_rect(&self, _rect: Option<crate::runtime::CaptureCancelRect>) {}
     fn set_transport_ready(&self, _ready: bool) {}
     fn attach_passthrough(&self, _link: Option<taprelay_core::passthrough::InputLink>) {}
     fn passthrough_error(&self) -> Option<String> {
@@ -68,6 +74,12 @@ pub trait Transport {
     fn send(&self, command: QueuedCommand) -> Result<oneshot::Receiver<Result<(), BackendError>>>;
 }
 impl InputSource for native::input::InputHandle {
+    fn captures_keyboard_directly(&self) -> bool {
+        true
+    }
+    fn set_capture_cancel_rect(&self, rect: Option<crate::runtime::CaptureCancelRect>) {
+        self.set_capture_cancel_rect(rect.map(crate::runtime::CaptureCancelRect::as_tuple));
+    }
     #[cfg(target_os = "macos")]
     fn set_transport_ready(&self, ready: bool) {
         self.set_transport_ready(ready);
@@ -103,8 +115,19 @@ impl InputSource for native::input::InputHandle {
     }
 }
 
+pub type SharedCancelRect = Arc<Mutex<Option<(i32, i32, i32, i32)>>>;
+
 pub fn input(sender: mpsc::Sender<RoutedInput>) -> Result<Box<dyn InputSource>> {
-    Ok(Box::new(native::input::InputHandle::start(sender)?))
+    input_with_cancel_rect(sender, SharedCancelRect::default())
+}
+
+pub fn input_with_cancel_rect(
+    sender: mpsc::Sender<RoutedInput>,
+    cancel_rect: SharedCancelRect,
+) -> Result<Box<dyn InputSource>> {
+    Ok(Box::new(
+        native::input::InputHandle::start_with_cancel_rect(sender, cancel_rect)?,
+    ))
 }
 pub fn transport(remembered: Option<taprelay_core::state::Target>) -> Result<Box<dyn Transport>> {
     Ok(Box::new(bluetooth_worker::Handle::start(remembered)?))

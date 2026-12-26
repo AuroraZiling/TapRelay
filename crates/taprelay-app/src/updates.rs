@@ -7,8 +7,11 @@ use anyhow::{Context, Result, ensure};
 use semver::Version;
 use velopack::{HttpOptions, VelopackAsset, VelopackAssetFeed};
 
-pub(crate) use notes::{NoteKind, Notes, notes};
-pub(crate) use package::{PreparedUpdate, download};
+pub use notes::{LocalizedNotes, NoteBlock, NoteKind, Notes};
+pub use package::PreparedUpdate;
+
+pub(crate) use notes::notes;
+pub(crate) use package::download;
 
 const RELEASES: &str = "https://github.com/AuroraZiling/TapRelay/releases";
 
@@ -19,29 +22,29 @@ enum Delivery {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct Target {
+pub struct Target {
     asset: Arc<VelopackAsset>,
     delivery: Delivery,
 }
 
 impl Target {
-    pub(crate) fn version(&self) -> &str {
+    pub fn version(&self) -> &str {
         &self.asset.Version
     }
 
-    pub(crate) fn tag(&self) -> String {
+    pub fn tag(&self) -> String {
         format!("v{}", self.version())
     }
 
-    pub(crate) fn release_url(&self) -> String {
+    pub fn release_url(&self) -> String {
         format!("{RELEASES}/tag/{}", self.tag())
     }
 
-    pub(crate) fn installed_package_bytes(&self) -> Option<u64> {
+    pub fn installed_package_bytes(&self) -> Option<u64> {
         (self.delivery == Delivery::Installed).then_some(self.asset.Size)
     }
 
-    pub(crate) fn portable_url(&self) -> Option<String> {
+    pub fn portable_url(&self) -> Option<String> {
         (self.delivery == Delivery::Portable).then(|| {
             format!(
                 "{RELEASES}/download/{}/TapRelay_{}_Windows_x64.zip",
@@ -51,8 +54,7 @@ impl Target {
         })
     }
 
-    #[cfg(test)]
-    pub(crate) fn for_test(version: &str, portable: bool) -> Self {
+    pub fn for_test(version: &str, portable: bool) -> Self {
         Self {
             asset: Arc::new(VelopackAsset {
                 Version: version.to_owned(),
@@ -69,7 +71,7 @@ impl Target {
 }
 
 #[derive(Debug)]
-pub(crate) enum Check {
+pub enum Check {
     Unsupported,
     Current,
     Available(Target),
@@ -84,7 +86,7 @@ fn stable_version(input: &str) -> Result<Version> {
     Ok(version)
 }
 
-pub(crate) fn is_stable_tag(input: &str) -> bool {
+pub fn is_stable_tag(input: &str) -> bool {
     input
         .strip_prefix('v')
         .is_some_and(|v| stable_version(v).is_ok())

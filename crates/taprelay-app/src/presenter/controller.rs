@@ -1,0 +1,274 @@
+use crate::{
+    config::{Device, Geometry, Language, Theme as ThemeSetting},
+    i18n::{self, keys},
+    platform::administrator,
+    platform::desktop::{self, Desktop},
+    presenter::action::{self, Action},
+    presenter::feedback::WaitWarning,
+    presenter::presentation::startup::State as StartupState,
+    presenter::presentation::{
+        BindingCaptureState, BindingRow, FunctionBindingRow, GestureAction, Presentation,
+        ShortcutItem, WindowCommand,
+    },
+    runtime::commands::BindingCommand,
+    runtime::worker::{HandoffError, Notice, RuntimeHandle},
+    runtime::{CaptureCancelRect, CaptureError, CaptureKind, CapturePhase, TestStatus},
+};
+use anyhow::{Context, Result, bail};
+
+use std::{
+    cell::RefCell,
+    path::PathBuf,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+use taprelay_core::{
+    function::{self, FunctionId},
+    state::{Target, TransportActivity},
+};
+
+mod actions;
+mod desktop_shell;
+mod groups;
+mod lifecycle;
+mod mappings;
+#[cfg(test)]
+mod startup_tests;
+mod sync;
+mod updates;
+
+pub use desktop_shell::Shell;
+pub use groups::{GroupDraft, IconCache};
+pub use mappings::MappingDraft;
+
+enum ExitIntent {
+    Quit,
+    ApplyUpdate(lifecycle::UpdateExit),
+    #[cfg(windows)]
+    Elevate,
+}
+
+pub struct Controller {
+    updates: updates::Updates,
+    pub mapping_draft: Option<mappings::MappingDraft>,
+    pending_mappings: Option<(
+        Vec<taprelay_core::mapping::CustomMapping>,
+        mappings::MappingSave,
+    )>,
+    mapping_navigation: Option<(Action, String)>,
+    last_mapping_capture: u64,
+    pub overlay: crate::presenter::overlay::Overlay,
+    pub foreground_app_icons: Rc<RefCell<groups::IconCache>>,
+    group_draft: Option<groups::GroupDraft>,
+    pending_group_rules: Option<taprelay_core::foreground_app::ForegroundAppRules>,
+    pub runtime: RuntimeHandle,
+    pub path: PathBuf,
+    logs: Option<tracing_appender::non_blocking::ErrorCounter>,
+    log_guard: Option<tracing_appender::non_blocking::WorkerGuard>,
+    instance_lock: Option<crate::platform::InstanceLock>,
+    latest_geometry: Option<Geometry>,
+    pub desktop: Shell,
+    pub save_pending: bool,
+    status: administrator::Status,
+    pub fatal: Option<String>,
+    pub passed: bool,
+    recovering: bool,
+    wait_warning: WaitWarning,
+    session_presentation: crate::presenter::presentation::receiver::SessionPresentation,
+    pub started: Instant,
+    last_slow: Instant,
+    stage_key: String,
+    stage_since: Instant,
+    pub pending_notification: Option<String>,
+    exit: Option<ExitIntent>,
+    last_error: String,
+    last_notification: Instant,
+    shutdown: bool,
+    pub hidden: bool,
+    pub startup_pending: bool,
+    previous_devices: Option<(
+        Vec<Target>,
+        Option<String>,
+        &'static str,
+        taprelay_core::devices::AdapterState,
+    )>,
+    previous_bindings: Option<(u64, &'static str, usize)>,
+    previous_checks: Option<([bool; 4], bool, bool, &'static str)>,
+    pub system_theme: bool,
+    system_language: Option<String>,
+    pub last_system_poll: Instant,
+    last_ui_sync: Instant,
+    last_dropped_logs: usize,
+    last_remembered_device: Option<Device>,
+    last_running_apps_revision: std::cell::Cell<u64>,
+}
+impl Controller {
+    pub fn new(
+        runtime: RuntimeHandle,
+        path: PathBuf,
+        logs: Option<tracing_appender::non_blocking::ErrorCounter>,
+        desktop: Shell,
+        status: administrator::Status,
+        fatal: Option<String>,
+    ) -> Result<Self> {
+        let last_remembered_device = runtime.config.remembered_device.clone();
+        let system_theme = desktop.system_dark();
+        let system_language = desktop.system_locale_id();
+        let last_running_apps_revision = std::cell::Cell::new(desktop.running_apps_revision());
+        let now = Instant::now();
+        Ok(Self {
+            updates: updates::Updates::new(now, &desktop),
+            mapping_draft: None,
+            pending_mappings: None,
+            mapping_navigation: None,
+            last_mapping_capture: 0,
+            overlay: crate::presenter::overlay::Overlay::default(),
+            group_draft: None,
+            foreground_app_icons: Rc::new(RefCell::new(groups::IconCache::new())),
+            pending_group_rules: None,
+            runtime,
+            path,
+            logs,
+            log_guard: None,
+            instance_lock: None,
+            latest_geometry: None,
+            desktop,
+            save_pending: false,
+            status,
+            fatal,
+            passed: false,
+            recovering: false,
+            wait_warning: WaitWarning::default(),
+            session_presentation:
+                crate::presenter::presentation::receiver::SessionPresentation::default(),
+            started: now,
+            last_slow: now - Duration::from_secs(2),
+            stage_key: String::new(),
+            stage_since: now,
+            pending_notification: None,
+            exit: None,
+            last_error: String::new(),
+            last_notification: now - Duration::from_secs(120),
+            shutdown: false,
+            hidden: true,
+            startup_pending: true,
+            previous_devices: None,
+            previous_bindings: None,
+            previous_checks: None,
+            system_theme,
+            system_language,
+            last_system_poll: now,
+            last_ui_sync: now,
+            last_dropped_logs: 0,
+            last_remembered_device,
+            last_running_apps_revision,
+        })
+    }
+
+    pub fn set_process_guards(
+        &mut self,
+        log_guard: Option<tracing_appender::non_blocking::WorkerGuard>,
+        instance_lock: Option<crate::platform::InstanceLock>,
+    ) {
+        self.log_guard = log_guard;
+        self.instance_lock = instance_lock;
+    }
+
+    pub fn set_geometry(&mut self, geometry: Geometry) {
+        self.runtime.config.window = geometry.clone();
+        self.latest_geometry = Some(geometry);
+        self.save_pending = true;
+    }
+
+    pub fn set_capture_cancel_rect(&self, rect: Option<CaptureCancelRect>) {
+        self.runtime.set_capture_cancel_rect(rect);
+    }
+
+    pub fn mica_active(&self) -> bool {
+        self.desktop.mica_active()
+    }
+
+    pub fn is_shutdown(&self) -> bool {
+        self.shutdown
+    }
+
+    pub fn locale(&self) -> &'static str {
+        match &self.runtime.config.options.language {
+            Language::System => self
+                .system_language
+                .as_deref()
+                .and_then(i18n::resolve)
+                .unwrap_or(i18n::locale::SOURCE),
+            selected => selected.locale(),
+        }
+    }
+
+    pub fn tr(&self, key: &str) -> String {
+        rust_i18n::t!(crate::i18n::platform_key(key), locale = self.locale()).into_owned()
+    }
+
+    pub fn say(&mut self, message: String) {
+        self.pending_notification = Some(message);
+    }
+
+    pub fn passthrough_feedback(
+        &mut self,
+        notice: Option<crate::runtime::passthrough::Notice>,
+        ui: &Presentation,
+    ) {
+        self.overlay.update_with_shell(
+            &self.desktop,
+            notice,
+            self.runtime.config.options.passthrough_overlay && self.exit.is_none(),
+            self.locale(),
+            ui.overlay_background,
+            ui.overlay_foreground,
+        );
+    }
+
+    pub fn command_error(&mut self, error: &anyhow::Error) {
+        let message = match error.downcast_ref::<HandoffError>() {
+            Some(HandoffError::Busy) => self.tr(keys::RUNTIME_BUSY),
+            Some(HandoffError::Stopped) => self.tr(keys::RUNTIME_STOPPED),
+            Some(HandoffError::QueueFull) => self.tr(keys::RUNTIME_QUEUE_FULL),
+            None => format!("{error:#}"),
+        };
+        self.error(&message);
+    }
+
+    pub fn error(&mut self, message: &str) {
+        tracing::error!("{message}");
+        let summary = self.tr(crate::presenter::feedback::operation_error_key(message));
+        self.say(summary.clone());
+        self.notify_error(&summary);
+    }
+
+    pub fn notify_error(&mut self, summary: &str) {
+        if self.runtime.config.options.notifications
+            && self.last_notification.elapsed() > Duration::from_secs(60)
+            && self.desktop.notify("TapRelay", summary)
+        {
+            self.last_notification = Instant::now();
+        }
+    }
+
+    pub fn save_config(&mut self) {
+        // Do not race the worker's atomic group save with an older UI snapshot.
+        if self.fatal.is_some()
+            || self.runtime.saving_foreground_app_rules()
+            || self.runtime.saving_custom_mappings()
+        {
+            return;
+        }
+        if self.last_remembered_device != self.runtime.config.remembered_device {
+            self.last_remembered_device = self.runtime.config.remembered_device.clone();
+            self.save_pending = true;
+        }
+        self.save_pending |= self.runtime.take_bindings_changed();
+        if std::mem::take(&mut self.save_pending)
+            && let Err(e) = self.runtime.config.save(&self.path)
+        {
+            self.error(&format!("{}: {e:#}", self.tr(keys::ERROR_SAVE)));
+        }
+    }
+}

@@ -5,12 +5,19 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[lib]
+name = "taprelay_app"
+path = "src/lib.rs"
+
 [[bin]]
 name = "taprelay"
 path = "src/main.rs"
 
 [dependencies]
 taprelay-core.workspace = true
+taprelay-ui.workspace = true
+nsh-core.workspace = true
+nsh-base.workspace = true
 serde.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -27,7 +34,6 @@ tracing-appender = "0.2.5"
 tempfile = "3.27.0"
 lru = { version = "0.19.0", default-features = false }
 rust-i18n = "4.2.4"
-gpui-kit = "=0.11.0"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 semver = "1.0.28"
 velopack = { version = "=1.2.161", features = ["public-utils"] }
@@ -37,13 +43,15 @@ serde_json = "1.0.154"
 embed-resource = "3.0.12"
 
 [dev-dependencies]
-gpui-kit = { version = "=0.11.0", features = ["test-support"] }
+nsh-engine.workspace = true
+nsh-testing.workspace = true
 time = { version = "0.3.55", features = ["macros"] }
 zip = { version = "8.6.0", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-raw-window-handle = "0.6.2"
+nsh-platform-windows.workspace = true
 taprelay-windows = { path = "../taprelay-windows" }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos.workspace = true
 taprelay-macos = { path = "../taprelay-macos" }

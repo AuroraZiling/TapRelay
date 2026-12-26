@@ -1,0 +1,229 @@
+use std::time::Duration;
+
+use crate::presenter::{controller::Shell, presentation::DeviceRow};
+use nsh_core::{
+    geometry::{point, px},
+    prelude::set_clipboard_text,
+};
+use taprelay_core::{
+    devices::Availability,
+    state::{Knowledge, Target},
+};
+
+use super::support::{
+    open, open_sized, open_with_transport,
+    receiver::{Call, Receiver},
+};
+
+#[test]
+fn receiver_page_and_setup_step_copy_connection_diagnostics() {
+    let mut session = open();
+    session.app.pause_clock().unwrap();
+
+    for mode in [2, 1] {
+        session.handle.update(false, move |_, ui| {
+            ui.mode = mode;
+            ui.page = 2;
+            ui.wizard_page = 2;
+        });
+        session
+            .handle
+            .with(|_| drop(set_clipboard_text("before".to_owned())));
+        session.app.run_for(Duration::ZERO).unwrap();
+
+        let copy_node = session
+            .app
+            .screen()
+            .accessibility(Some("id:copy-connection-diagnostics"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(copy_node.label.as_deref(), Some("Copy diagnostics"));
+
+        session.app.press("id:copy-connection-diagnostics").unwrap();
+        let report = session
+            .app
+            .screen()
+            .clipboard()
+            .expect("diagnostics must be copied to clipboard");
+        assert!(report.starts_with("TapRelay "));
+        assert!(report.contains("service published: true"));
+    }
+}
+
+#[test]
+fn list_scrollbars_stay_aligned_with_the_viewport_while_content_scrolls() {
+    let mut session = open_sized(900., 500.);
+    session.settle();
+    session.app.pause_clock().unwrap();
+    session
+        .app
+        .set_environment("reduceMotion", |env| env.reduce_motion = true)
+        .unwrap();
+
+    session.handle.update(false, |_, ui| {
+        ui.paired_devices = (0..20)
+            .map(|index| DeviceRow {
+                id: index.to_string(),
+                name: format!("Tablet {index}"),
+                ..Default::default()
+            })
+            .collect();
+    });
+    session.app.run_for(Duration::ZERO).unwrap();
+
+    for (page, region, first_item) in [
+        (2, "id:devices", "id:receiver-row-0"),
+        (3, "id:settings", "id:theme-0"),
+    ] {
+        session.handle.update(false, move |_, ui| {
+            ui.page = page;
+        });
+        session.app.run_for(Duration::ZERO).unwrap();
+
+        let viewport = session.app.screen().layout(region).unwrap().unwrap().bounds;
+        let initial_y = session
+            .app
+            .screen()
+            .layout(first_item)
+            .unwrap()
+            .unwrap()
+            .bounds
+            .origin
+            .y
+            .0;
+
+        for delta in [120., 10000., -10000.] {
+            session
+                .app
+                .wheel(region, point(px(0.0), px(delta)))
+                .unwrap();
+
+            let current_region = session.app.screen().layout(region).unwrap().unwrap().bounds;
+            assert_eq!(current_region, viewport);
+
+            let header = session
+                .app
+                .screen()
+                .layout("id:page-header")
+                .unwrap()
+                .unwrap()
+                .bounds;
+            assert!(header.origin.y.0 + header.size.height.0 <= viewport.origin.y.0 + 0.5);
+
+            let item_y = session
+                .app
+                .screen()
+                .layout(first_item)
+                .unwrap()
+                .unwrap()
+                .bounds
+                .origin
+                .y
+                .0;
+            if delta > 0.0 {
+                assert!(item_y < initial_y);
+            } else {
+                assert!((item_y - initial_y).abs() < 0.5);
+            }
+        }
+    }
+}
+
+#[test]
+fn device_controls_route_identity_reject_unavailable_and_disconnect() {
+    let receiver = Receiver::new();
+    {
+        let mut state = receiver.state.lock().unwrap();
+        state.targets.push(Target {
+            id: "offline".into(),
+            name: "Offline".into(),
+            pairing: Knowledge::Yes,
+            availability: Availability::Unavailable,
+            ..Default::default()
+        });
+    }
+
+    let mut session = open_with_transport(900., 500., Some(Box::new(receiver.clone())));
+    session.app.press("id:0-3").unwrap();
+    session.settle();
+
+    let offline = session
+        .app
+        .screen()
+        .accessibility(Some("id:device-offline"))
+        .unwrap()
+        .unwrap();
+    assert!(offline.disabled);
+    assert!(session.app.press("id:device-offline").is_err());
+    assert!(receiver.calls.lock().unwrap().is_empty());
+    assert!(
+        session
+            .handle
+            .read(|controller, _| controller.runtime.state.selected.is_none())
+    );
+
+    session.app.press("id:receiver-refresh").unwrap();
+    session.settle();
+
+    session.app.press("id:receiver-settings").unwrap();
+    assert!(session.handle.read(|controller, _| {
+        matches!(
+            controller.desktop,
+            Shell::Headless {
+                bluetooth_settings_opened: true,
+                ..
+            }
+        )
+    }));
+    session.settle();
+
+    session.app.press("id:device-tablet").unwrap();
+    session.settle();
+    assert_eq!(
+        *receiver.calls.lock().unwrap(),
+        [Call::Refresh, Call::Select("tablet".into())]
+    );
+
+    receiver.connected();
+    session.wait_until(|_, ui| ui.ready);
+
+    let tablet_label = session
+        .app
+        .screen()
+        .accessibility(Some("id:device-tablet"))
+        .unwrap()
+        .unwrap()
+        .label
+        .unwrap();
+    assert!(tablet_label.contains("Tablet"));
+    assert_eq!(
+        session
+            .handle
+            .read(|controller, _| controller.runtime.state.selected.clone()),
+        Some("tablet".to_owned())
+    );
+
+    session.app.press("id:device-tablet").unwrap();
+    session.settle();
+    assert!(!session.handle.read(|_, ui| ui.ready));
+
+    let tablet_after = session
+        .app
+        .screen()
+        .accessibility(Some("id:device-tablet"))
+        .unwrap()
+        .unwrap()
+        .label
+        .unwrap();
+    assert!(tablet_after.contains("Tablet"));
+
+    session.settle();
+    assert_eq!(
+        *receiver.calls.lock().unwrap(),
+        [
+            Call::Refresh,
+            Call::Select("tablet".into()),
+            Call::Disconnect,
+        ]
+    );
+}

@@ -20,8 +20,8 @@ fn main() {
                 .split('.')
                 .next()
                 .and_then(|major| major.parse::<u32>().ok())
-                >= Some(13),
-            "TapRelay requires MACOSX_DEPLOYMENT_TARGET >= 13.0"
+                >= Some(14),
+            "TapRelay requires MACOSX_DEPLOYMENT_TARGET >= 14.0"
         );
     }
     let version = std::env::var("TAPRELAY_VERSION")
@@ -40,10 +40,10 @@ fn compile_windows_resources(windows_version: &str) {
     let manifest_dir =
         PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo manifest directory"));
     let out_dir = PathBuf::from(std::env::var_os("OUT_DIR").expect("Cargo output directory"));
-    // GPUI supplies the asInvoker / PerMonitorV2 manifest. A second manifest conflicts at link time.
     let version_numbers = windows_version.replace('.', ",");
     let rc_source = format!(
         r#"1 ICON "{}"
+1 24 "{}"
 1 VERSIONINFO
 FILEVERSION {version_numbers}
 PRODUCTVERSION {version_numbers}
@@ -66,14 +66,16 @@ BEGIN
 END
 "#,
         rc_path(&manifest_dir.join("resources/taprelay.ico")),
+        rc_path(&manifest_dir.join("resources/taprelay.manifest")),
     );
     let rc = out_dir.join("taprelay.rc");
     std::fs::write(&rc, rc_source).expect("Write generated Windows resource script");
     embed_resource::compile_for(&rc, ["taprelay"], embed_resource::NONE)
         .manifest_required()
-        .expect("Compile app icon and version");
+        .expect("Compile app icon, manifest, and version");
     println!("cargo:rerun-if-env-changed=RC");
     println!("cargo:rerun-if-changed=resources/taprelay.ico");
+    println!("cargo:rerun-if-changed=resources/taprelay.manifest");
 }
 
 fn windows_version(version: &str) -> String {

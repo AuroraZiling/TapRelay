@@ -1,0 +1,374 @@
+use std::{collections::BTreeSet, rc::Rc};
+
+use nsh_base::{button, popover};
+use nsh_core::{Checked, prelude::*};
+
+use crate::{
+    components::{IntoCollectionProp, tag::Tag},
+    icons::{IconName, chevron_down, icon},
+    theme::{RADIUS_LG_PT, RADIUS_MD_PT, RADIUS_SM_PT, adaptive_color},
+    typography::CONTROL_SMALL,
+};
+
+pub const ALL_APPS_SCOPE_ID: &str = "";
+
+pub fn normalize_scope_selection(raw: &BTreeSet<String>) -> BTreeSet<String> {
+    let named: BTreeSet<String> = raw.iter().filter(|id| !id.is_empty()).cloned().collect();
+    if named.is_empty() {
+        BTreeSet::from([ALL_APPS_SCOPE_ID.to_string()])
+    } else {
+        named
+    }
+}
+
+pub fn toggle_scope_selection(current: &BTreeSet<String>, toggled_id: &str) -> BTreeSet<String> {
+    if toggled_id.is_empty() {
+        return BTreeSet::from([ALL_APPS_SCOPE_ID.to_string()]);
+    }
+
+    let mut next: BTreeSet<String> = current
+        .iter()
+        .filter(|id| !id.is_empty())
+        .cloned()
+        .collect();
+
+    if !next.remove(toggled_id) {
+        next.insert(toggled_id.to_string());
+    }
+
+    if next.is_empty() {
+        next.insert(ALL_APPS_SCOPE_ID.to_string());
+    }
+
+    next
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopeOption {
+    pub id: SharedString,
+    pub label: SharedString,
+}
+
+impl ScopeOption {
+    pub fn all_apps(label: impl Into<SharedString>) -> Self {
+        Self {
+            id: ALL_APPS_SCOPE_ID.into(),
+            label: label.into(),
+        }
+    }
+
+    pub fn group(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+        }
+    }
+}
+
+type OverflowFormatter = Rc<dyn Fn(usize) -> SharedString>;
+type ScopeChangeHandler = Rc<dyn Fn(&BTreeSet<String>)>;
+
+pub struct ScopePicker {
+    options: Reactive<Vec<ScopeOption>>,
+    selected: Reactive<BTreeSet<String>>,
+    visible_limit: usize,
+    overflow_formatter: OverflowFormatter,
+    accessibility_label: Option<Reactive<SharedString>>,
+    disabled: Reactive<bool>,
+    width: Option<Length>,
+    popup_min_width: Length,
+    test_id: Option<SharedString>,
+    trigger_test_id: Option<SharedString>,
+    on_change: Option<ScopeChangeHandler>,
+}
+
+impl ScopePicker {
+    pub fn new(
+        options: impl IntoCollectionProp<Vec<ScopeOption>>,
+        selected: impl IntoCollectionProp<BTreeSet<String>>,
+    ) -> Self {
+        Self {
+            options: options.into_collection_reactive(),
+            selected: selected.into_collection_reactive(),
+            visible_limit: 1,
+            overflow_formatter: Rc::new(|count| format!("+{count}").into()),
+            accessibility_label: None,
+            disabled: Reactive::Static(false),
+            width: None,
+            popup_min_width: rems(14.0).into(),
+            test_id: None,
+            trigger_test_id: None,
+            on_change: None,
+        }
+    }
+
+    pub fn visible_limit(mut self, limit: usize) -> Self {
+        self.visible_limit = limit.max(1);
+        self
+    }
+
+    pub fn overflow_formatter(
+        mut self,
+        formatter: impl Fn(usize) -> SharedString + 'static,
+    ) -> Self {
+        self.overflow_formatter = Rc::new(formatter);
+        self
+    }
+
+    pub fn accessibility_label(mut self, label: impl IntoReactive<SharedString>) -> Self {
+        self.accessibility_label = Some(label.into_reactive());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: impl IntoReactive<bool>) -> Self {
+        self.disabled = disabled.into_reactive();
+        self
+    }
+
+    pub fn width(mut self, width: impl Into<Length>) -> Self {
+        self.width = Some(width.into());
+        self
+    }
+
+    pub fn popup_min_width(mut self, width: impl Into<Length>) -> Self {
+        self.popup_min_width = width.into();
+        self
+    }
+
+    pub fn test_id(mut self, id: impl Into<SharedString>) -> Self {
+        self.test_id = Some(id.into());
+        self
+    }
+
+    pub fn trigger_test_id(mut self, id: impl Into<SharedString>) -> Self {
+        self.trigger_test_id = Some(id.into());
+        self
+    }
+
+    pub fn on_change(mut self, handler: impl Fn(&BTreeSet<String>) + 'static) -> Self {
+        self.on_change = Some(Rc::new(handler));
+        self
+    }
+}
+
+impl IntoElement for ScopePicker {
+    fn into_element(self) -> AnyElement {
+        let options_memo = computed(move || self.options.get());
+        let selected = self.selected;
+        let normalized = computed(move || normalize_scope_selection(&selected.get()));
+        let visible_limit = self.visible_limit;
+        let overflow_formatter = self.overflow_formatter;
+        let on_change = self.on_change;
+        let a11y_memo = self
+            .accessibility_label
+            .map(|lbl| computed(move || lbl.get()));
+
+        let resolved_chips = computed(move || {
+            let active = normalized.get();
+            let opts = options_memo.get();
+            let mut chosen: Vec<SharedString> = opts
+                .iter()
+                .filter(|opt| active.contains(opt.id.as_ref()))
+                .map(|opt| opt.label.clone())
+                .collect();
+            if chosen.is_empty()
+                && let Some(first) = opts.first()
+            {
+                chosen.push(first.label.clone());
+            }
+            chosen
+        });
+
+        let trigger_summary = computed(move || {
+            resolved_chips
+                .get()
+                .iter()
+                .map(SharedString::as_ref)
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
+
+        let mut trigger_btn = button()
+            .disabled(self.disabled)
+            .has_popup(true)
+            .accessibility_label(move || {
+                let summary = trigger_summary.get();
+                Some(match a11y_memo {
+                    Some(lbl) => SharedString::from(format!("{}: {summary}", lbl.get())),
+                    None => SharedString::from(summary),
+                })
+            })
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .h(rems(1.875))
+            .px(rems(0.5))
+            .gap(rems(0.375))
+            .rounded(px(RADIUS_MD_PT))
+            .bg(adaptive_color(|p| p.group_box))
+            .border_1()
+            .border_color(adaptive_color(|p| p.border))
+            .cursor_pointer()
+            .select_none()
+            .transition_colors()
+            .duration(120.0)
+            .hover(|s| s.bg(adaptive_color(|p| p.secondary_hover)))
+            .focus_visible(|s| s.ring(px(2.0)).ring_color(adaptive_color(|p| p.ring)))
+            .disabled_style(|s| s.opacity(0.5));
+
+        if let Some(tid) = self.trigger_test_id {
+            trigger_btn = trigger_btn.test_id(&tid);
+        }
+        if let Some(w) = self.width {
+            trigger_btn = trigger_btn.w(w);
+        } else {
+            trigger_btn = trigger_btn.w_full();
+        }
+
+        let chips_formatter = overflow_formatter;
+        trigger_btn = trigger_btn
+            .child(
+                view()
+                    .flex_1()
+                    .flex_row()
+                    .items_center()
+                    .gap(rems(0.25))
+                    .overflow_hidden()
+                    .child(dynamic(move || {
+                        let all_labels = resolved_chips.get();
+                        let shown_count = all_labels.len().min(visible_limit);
+                        let overflow = all_labels.len().saturating_sub(shown_count);
+                        let mut row = view()
+                            .flex_1()
+                            .flex_row()
+                            .items_center()
+                            .gap(rems(0.25))
+                            .overflow_hidden();
+                        for lbl in all_labels.into_iter().take(shown_count) {
+                            row = row.child(Tag::secondary().label(lbl).max_w(rems(9.5)));
+                        }
+                        if overflow > 0 {
+                            row = row.child(Tag::neutral().label(chips_formatter(overflow)));
+                        }
+                        row
+                    })),
+            )
+            .child(
+                chevron_down()
+                    .xsmall()
+                    .color(adaptive_color(|p| p.muted_foreground)),
+            );
+
+        let popup_min_w = self.popup_min_width;
+        let pop = popover()
+            .placement(Placement::Bottom)
+            .align(Align::Start)
+            .offset(px(4.0))
+            .popup_style(move |s| {
+                s.min_w(popup_min_w)
+                    .max_h(rems(16.0))
+                    .p(rems(0.25))
+                    .rounded(px(RADIUS_LG_PT))
+                    .bg(adaptive_color(|p| p.popover))
+                    .border_1()
+                    .border_color(adaptive_color(|p| p.border))
+                    .shadow_lg()
+            })
+            .trigger(trigger_btn)
+            .child({
+                scroll()
+                    .max_h(rems(15.25))
+                    .child(view().w_full().gap(px(2.0)).child(each(
+                        move || options_memo.get(),
+                        |opt| opt.id.clone(),
+                        move |opt_sig, _| {
+                            let opt = opt_sig.get_untracked();
+                            let opt_id = opt.id.clone();
+                            let opt_id_check = opt.id.clone();
+                            let is_checked = computed(move || {
+                                normalized.with(|n| n.contains(opt_id_check.as_ref()))
+                            });
+                            let label_memo = computed(move || opt_sig.with(|o| o.label.clone()));
+                            let on_change = on_change.clone();
+                            let item_fg = adaptive_color(|p| p.popover_foreground);
+                            let item_ref = element_ref();
+                            button()
+                                .element_ref(&item_ref)
+                                .role(Some(AccessibilityRole::MenuItemCheckbox))
+                                .accessibility_label(move || Some(label_memo.get()))
+                                .accessibility_state(move || AccessibilityState {
+                                    checked: Some(if is_checked.get() {
+                                        Checked::True
+                                    } else {
+                                        Checked::False
+                                    }),
+                                    ..AccessibilityState::default()
+                                })
+                                .w_full()
+                                .flex_row()
+                                .items_center()
+                                .gap(rems(0.5))
+                                .px(rems(0.5))
+                                .py(rems(0.375))
+                                .rounded(px(RADIUS_SM_PT))
+                                .cursor_pointer()
+                                .select_none()
+                                .bg(move || {
+                                    if is_checked.get() {
+                                        adaptive_color(|p| p.accent.opacity(0.45))
+                                    } else {
+                                        AdaptiveColor::TRANSPARENT
+                                    }
+                                })
+                                .hover(|s| s.bg(adaptive_color(|p| p.accent)))
+                                .focus_visible(|s| {
+                                    s.ring(px(2.0)).ring_color(adaptive_color(|p| p.ring))
+                                })
+                                .on_press(move || {
+                                    // Keep focus inside the popup after a pointer click so Escape restores focus to the trigger.
+                                    item_ref.focus();
+                                    let current = normalized.get_untracked();
+                                    let next = toggle_scope_selection(&current, opt_id.as_ref());
+                                    if let Some(cb) = &on_change {
+                                        cb(&next);
+                                    }
+                                })
+                                .child(
+                                    view()
+                                        .size(rems(0.875))
+                                        .items_center()
+                                        .justify_center()
+                                        .child(when(is_checked, move || {
+                                            icon(IconName::Check)
+                                                .small()
+                                                .color(adaptive_color(|p| p.primary))
+                                        })),
+                                )
+                                .child(
+                                    text(move || label_memo.get())
+                                        .flex_1()
+                                        .text_size(CONTROL_SMALL)
+                                        .text_color(item_fg)
+                                        .truncate(),
+                                )
+                        },
+                    )))
+            });
+
+        let mut group = view()
+            .role(AccessibilityRole::Group)
+            .optional_label(move || a11y_memo.map(|l| l.get()))
+            .child(pop);
+
+        if let Some(w) = self.width {
+            group = group.w(w);
+        } else {
+            group = group.w_full();
+        }
+        if let Some(id) = self.test_id {
+            group = group.test_id(&id);
+        }
+
+        group.into_element()
+    }
+}

@@ -1,4 +1,5 @@
 use crate::config::{Config, Language};
+use nsh_core::prelude::px;
 use taprelay_core::function::{FunctionId, Shortcut};
 
 use super::support::{
@@ -12,6 +13,8 @@ fn wizard_requires_a_ready_receiver_and_persists_completion() {
     let mut session = open_with_transport(900., 500., Some(Box::new(receiver.clone())));
 
     session.app.press("id:nav-3").unwrap();
+    session.settle();
+    session.app.scroll("id:settings", px(f32::MAX)).unwrap();
     session.settle();
 
     session.app.press("id:wizard").unwrap();

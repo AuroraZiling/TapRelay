@@ -608,9 +608,6 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
                         heading_row = heading_row.child(action_el);
                     }
                 }
-                3 => {
-                    heading_row = heading_row.child(pages::settings::render_settings_actions(&ctx))
-                }
                 4 if !current.groups_editor => {
                     let create_ref = element_ref();
                     ctx.register_element("group-create", create_ref);

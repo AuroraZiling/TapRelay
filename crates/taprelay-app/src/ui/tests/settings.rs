@@ -4,7 +4,7 @@ use crate::{
     config::{Config, Language, Options, Theme},
     platform::desktop::Capabilities,
 };
-use nsh_core::{AccessibilityRole, Checked};
+use nsh_core::{AccessibilityRole, Checked, prelude::px};
 
 use super::support::{FocusObserver, open, open_sized};
 
@@ -312,7 +312,7 @@ fn about_links_handoff_one_tooltip_and_dismiss_on_exit() {
     let mut session = open_sized(900., 500.);
     session.app.press("id:nav-3").unwrap();
     session.settle();
-    session.app.press("id:jump-about").unwrap();
+    session.app.scroll("id:settings", px(f32::MAX)).unwrap();
     session.settle();
 
     session.app.hover("id:homepage").unwrap();
@@ -331,8 +331,9 @@ fn about_links_handoff_one_tooltip_and_dismiss_on_exit() {
     assert!(session.app.screen().shows("Repository"));
     assert!(!session.app.screen().shows("GPL-3.0-Only"));
 
-    session.app.hover("id:jump-about").unwrap();
+    session.app.hover("id:wizard").unwrap();
     assert!(!session.app.screen().shows("Repository"));
+    session.app.wait_for("text:Run setup again").unwrap();
 
     session.app.hover("id:license").unwrap();
     session.app.wait_for("text:GPL-3.0-Only").unwrap();
@@ -344,7 +345,7 @@ fn about_links_handoff_one_tooltip_and_dismiss_on_exit() {
 }
 
 #[test]
-fn section_shortcuts_focus_a_visible_control_without_changing_settings() {
+fn tab_reaches_permissions_and_setup_without_changing_settings() {
     let mut session = open_sized(900., 500.);
     let focus = FocusObserver::install(&mut session.app);
     session.settle();
@@ -360,8 +361,8 @@ fn section_shortcuts_focus_a_visible_control_without_changing_settings() {
             (true, true) => "always-admin",
             (true, false) => "settings-elevate",
         });
-    for (jump, target) in [("jump-about", "homepage"), ("jump-permissions", permission)] {
-        session.app.press(&format!("id:{jump}")).unwrap();
+    for target in [permission, "wizard", "homepage"] {
+        focus.tab_to(&mut session.app, target, 32);
         session.settle();
         assert!(focus.is_focused(&session.app, target));
         let layout = session

@@ -727,13 +727,6 @@ impl UiContext {
         self.inner.borrow_mut().elements.insert(id.into(), el);
     }
 
-    pub fn reveal_element(&self, id: &str) {
-        let element = self.inner.borrow().elements.get(id).copied();
-        if let Some(element) = element {
-            element.reveal(nsh_core::RevealOptions::default());
-        }
-    }
-
     pub fn focus_element(&self, id: &str) {
         let found = {
             let mut state = self.inner.borrow_mut();

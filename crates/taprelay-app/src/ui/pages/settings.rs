@@ -15,76 +15,17 @@ use taprelay_ui::{
 
 use crate::ui::context::{UiCommand, UiContext};
 
-fn settings_target(ctx: &UiContext, id: &str) -> ElementRef {
-    let target = element_ref();
-    ctx.register_element(id, target);
-    target
-}
-
-pub(crate) fn render_settings_actions(ctx: &UiContext) -> AnyElement {
-    let permissions = ctx.clone();
-    let about = ctx.clone();
-    let wizard = ctx.clone();
-    let shortcut = |id: &'static str, key: &'static str| {
-        let ctx = ctx.clone();
-        let label = computed(move || SharedString::from(ctx.tr(key)));
-        Button::ghost()
-            .test_id(id)
-            .label(label)
-            .optional_accessibility_label(move || Some(label.get()))
-    };
-    view()
-        .flex_row()
-        .items_center()
-        .gap(rems(0.25))
-        .child(
-            shortcut("jump-permissions", "settings.app.permissions").on_press(move || {
-                let target = permissions.ui.with_untracked(|u| {
-                    match (u.capabilities.elevation, u.elevated) {
-                        (false, _) => "permission-open-accessibility",
-                        (true, false) => "settings-elevate",
-                        (true, true) => "always-admin",
-                    }
-                });
-                permissions.focus_element(target);
-                permissions.reveal_element("settings.app.permissions");
-            }),
-        )
-        .child(shortcut("jump-about", "settings.about").on_press(move || {
-            about.focus_element("homepage");
-            about.reveal_element("settings.about");
-        }))
-        .child(
-            shortcut("wizard", "settings.wizard")
-                .icon(IconName::WandSparkles)
-                .text_color(adaptive_color(|p| p.primary))
-                .on_press(move || wizard.dispatch(UiCommand::App(Action::Wizard, String::new()))),
-        )
-        .into_element()
-}
-
 pub fn render_settings(ctx: &UiContext) -> AnyElement {
-    let permissions = settings_target(ctx, "settings.app.permissions");
-    let about = settings_target(ctx, "settings.about");
-    // Include the gap in each jump target so its heading lands below the scroll fade.
-    let section = || view().w_full().pt(rems(1.25));
     let inner = view()
         .w_full()
         .pr(rems(0.75))
+        .gap(rems(1.25))
         .child(render_appearance_section(ctx))
-        .child(section().child(render_startup_section(ctx)))
-        .child(section().child(render_passthrough_section(ctx)))
-        .child(
-            section()
-                .element_ref(&permissions)
-                .child(render_permissions_section(ctx)),
-        )
-        .child(section().child(render_notifications_section(ctx)))
-        .child(
-            section()
-                .element_ref(&about)
-                .child(render_about_section(ctx)),
-        );
+        .child(render_startup_section(ctx))
+        .child(render_passthrough_section(ctx))
+        .child(render_permissions_section(ctx))
+        .child(render_notifications_section(ctx))
+        .child(render_about_section(ctx));
 
     PageScroll::new()
         .padding(px(0.0))
@@ -439,7 +380,6 @@ fn render_windows_permissions(ctx: &UiContext) -> AnyElement {
         .child(
             Button::secondary()
                 .test_id("settings-elevate")
-                .element_ref(&settings_target(ctx, "settings-elevate"))
                 .label(move || SharedString::from(ctx_restart_lbl.tr("permissions.restart")))
                 .optional_accessibility_label(move || {
                     Some(SharedString::from(
@@ -703,6 +643,15 @@ fn render_notifications_section(ctx: &UiContext) -> AnyElement {
 
 fn render_about_section(ctx: &UiContext) -> AnyElement {
     let ui = ctx.ui;
+    let wizard = action_icon_button(
+        ctx,
+        "wizard",
+        IconName::WandSparkles,
+        "settings.wizard",
+        Action::Wizard,
+    )
+    .small()
+    .text_color(adaptive_color(|p| p.primary));
 
     let tips = TooltipGroup::row();
     let about_links = view()
@@ -749,7 +698,6 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
                 let ctx_cmd = ctx.clone();
                 Button::ghost()
                     .test_id(id)
-                    .element_ref(&settings_target(ctx, id))
                     .role(AccessibilityRole::Link)
                     .icon(icon_name)
                     .text_color(adaptive_color(move |p| p.about_link_colors[color_idx]))
@@ -785,10 +733,17 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
                         .gap(rems(0.125))
                         .min_w(px(0.0))
                         .child(
-                            text("TapRelay")
-                                .text_size(TITLE_SMALL)
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(adaptive_color(|p| p.foreground)),
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(rems(0.25))
+                                .child(
+                                    text("TapRelay")
+                                        .text_size(TITLE_SMALL)
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(adaptive_color(|p| p.foreground)),
+                                )
+                                .child(wizard),
                         )
                         .child(
                             Tag::secondary()
@@ -1023,7 +978,6 @@ pub(super) fn setting_switch<M1, M2>(
     let ctx_change = ctx.clone();
     preference_switch()
         .test_id(id)
-        .element_ref(&settings_target(ctx, id))
         .checked(checked)
         .disabled(disabled)
         .accessibility_label(move || Some(SharedString::from(ctx_label.tr(label_key))))
@@ -1068,7 +1022,6 @@ fn action_icon_button(
     let ctx_cmd = ctx.clone();
     Button::ghost()
         .test_id(id.to_owned())
-        .element_ref(&settings_target(ctx, id))
         .icon(icon_name)
         .optional_accessibility_label(move || Some(SharedString::from(ctx_a11y.tr(label_key))))
         .with_style(move |b| {

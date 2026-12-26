@@ -7,6 +7,7 @@ mod restore;
 mod sender;
 use std::{
     cell::RefCell,
+    collections::BTreeSet,
     rc::Rc,
     sync::{
         Arc, Mutex,
@@ -574,31 +575,29 @@ fn subscribed_peer(
     Ok(None)
 }
 
-fn record_hid_suspend(
-    suspended: &Mutex<std::collections::BTreeMap<String, bool>>,
-    id: String,
-    value: bool,
-) {
+fn record_hid_suspend(suspended: &Mutex<BTreeSet<String>>, id: String, value: bool) {
     tracing::info!(device_id = %id, suspended = value, "HID power state changed");
     // Control Point power state belongs to its writer, not every HID session.
     // refresh() applies it to the selected receiver before configuring input.
-    suspended
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .insert(id, value);
+    let mut suspended = suspended.lock().unwrap_or_else(|e| e.into_inner());
+    if value {
+        suspended.insert(id);
+    } else {
+        suspended.remove(&id);
+    }
 }
 
 fn startup_restore_candidate(
     remembered: &Target,
     targets: &[Target],
-    suspended: &std::collections::BTreeMap<String, bool>,
+    suspended: &BTreeSet<String>,
 ) -> Option<String> {
     targets
         .iter()
         .find(|target| {
             target.same_device(remembered)
                 && active_subscriber(Some(target))
-                && !suspended.get(&target.id).copied().unwrap_or(false)
+                && !suspended.contains(&target.id)
         })
         .map(|target| target.id.clone())
 }
@@ -613,6 +612,17 @@ fn selected_subscriber_index(
         selected_target.is_some_and(|target| target.same_device(subscriber))
             || subscriber.matches_id(selected)
     })
+}
+
+fn inherit_aliases(target: &mut Target, previous: &[Target]) {
+    if let Some(previous) = previous.iter().find(|t| t.same_device(target)) {
+        target.aliases.extend(previous.aliases.iter().cloned());
+        if target.id != previous.id {
+            target.aliases.push(previous.id.clone());
+        }
+        target.aliases.sort();
+        target.aliases.dedup();
+    }
 }
 
 fn apply_paired_names(targets: &mut [Target], paired: &[Target]) {
@@ -669,7 +679,7 @@ struct Server {
     revision: Arc<AtomicU64>,
     authorization: Arc<authorization::Authorization<GattSession>>,
     refresh_signal: Arc<authorization::Refresh>,
-    suspended: Arc<Mutex<std::collections::BTreeMap<String, bool>>>,
+    suspended: Arc<Mutex<BTreeSet<String>>>,
     selected_clients: [Option<GattSubscribedClient>; 3],
     state: Snapshot,
     updates: watch::Sender<Snapshot>,
@@ -737,7 +747,7 @@ impl Server {
             revision,
             authorization,
             refresh_signal: Arc::new(authorization::Refresh::new()),
-            suspended: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
+            suspended: Arc::new(Mutex::new(BTreeSet::new())),
             selected_clients: std::array::from_fn(|_| None),
             state: Snapshot {
                 generation: initial_generation,
@@ -1137,14 +1147,8 @@ impl Server {
             .SubscribedClients()?;
         let mut targets = self.connected.clone();
         for target in &mut targets {
-            if let Some(previous) = self.state.targets.iter().find(|t| t.same_device(target)) {
-                target.aliases.extend(previous.aliases.iter().cloned());
-                target.aliases.push(previous.id.clone());
-                target.aliases.sort();
-                target.aliases.dedup();
-            }
+            inherit_aliases(target, &self.state.targets);
         }
-        let mut subscribers = vec![];
         let mut subscriber_targets = vec![];
         for client in clients {
             let peer = match native_peer(&client) {
@@ -1206,7 +1210,7 @@ impl Server {
                 Knowledge::No
             };
             let mut target = Target {
-                id: id.clone(),
+                id,
                 name,
                 pairing,
                 link,
@@ -1217,30 +1221,24 @@ impl Server {
                 ..Default::default()
             };
             // Keep selected endpoint aliases across discovery refreshes, but never stale readiness.
-            if let Some(previous) = self.state.targets.iter().find(|t| t.same_device(&target)) {
-                target.aliases = previous.aliases.clone();
-                target.aliases.push(previous.id.clone());
-            }
+            inherit_aliases(&mut target, &self.state.targets);
             subscriber_targets.push(target.clone());
             taprelay_core::state::upsert_target(&mut targets, target);
-            subscribers.push((id, client));
         }
         self.metadata
-            .retain(|id| subscribers.iter().any(|(live, _)| live == id));
+            .retain(|id| subscriber_targets.iter().any(|live| live.id == id));
         let selected_index = self
             .state
             .selected
             .as_ref()
             .and_then(|id| selected_subscriber_index(id, &targets, &subscriber_targets));
-        let selected_native_id = selected_index
-            .and_then(|index| subscribers.get(index))
-            .map(|(id, _)| id.as_str());
+        let selected_native_id = selected_index.map(|index| subscriber_targets[index].id.as_str());
         let authorization = self.authorization.clone();
         let (observation, observed_generation) = authorization.reconcile(|selected| {
             let result = (|| -> windows::core::Result<_> {
                 let mut clients = [None, None, None];
                 let mut peers = [None, None, None];
-                if let Some(id) = selected_native_id {
+                let radio_on = if let Some(id) = selected_native_id {
                     for &kind in self.profile.reports() {
                         if let Some((client, peer)) =
                             subscribed_peer(&self.report(kind).characteristic, id)?
@@ -1249,8 +1247,19 @@ impl Server {
                             peers[kind.index()] = Some(peer);
                         }
                     }
+                    // Re-sample under the authorization lock only when binding a transport.
+                    self.radio.State()? == RadioState::On
+                } else {
+                    radio_on
+                };
+                if self
+                    .suspended
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .is_empty()
+                {
+                    return Ok((clients, peers, radio_on, false));
                 }
-                let radio_on = self.radio.State()? == RadioState::On;
                 let live_ids = self
                     .report(hid::ReportKind::Consumer)
                     .characteristic
@@ -1266,12 +1275,12 @@ impl Server {
                     })
                     .collect::<Vec<_>>();
                 let mut suspended = self.suspended.lock().unwrap_or_else(|e| e.into_inner());
-                suspended.retain(|id, _| {
+                suspended.retain(|id| {
                     live_ids.contains(id) || peers[0].as_ref().is_some_and(|peer| &peer.id == id)
                 });
                 let hid_suspended = peers[0]
                     .as_ref()
-                    .is_some_and(|peer| suspended.get(&peer.id).copied().unwrap_or(false));
+                    .is_some_and(|peer| suspended.contains(&peer.id));
                 Ok((clients, peers, radio_on, hid_suspended))
             })();
             match &result {
@@ -1825,7 +1834,7 @@ mod tests {
             subscribed: Knowledge::Yes,
             ..Default::default()
         };
-        let mut suspended = std::collections::BTreeMap::new();
+        let mut suspended = BTreeSet::new();
         assert_eq!(
             startup_restore_candidate(
                 &remembered,
@@ -1835,7 +1844,7 @@ mod tests {
             .as_deref(),
             Some("live-endpoint")
         );
-        suspended.insert(subscriber.id.clone(), true);
+        suspended.insert(subscriber.id.clone());
         assert!(
             startup_restore_candidate(&remembered, std::slice::from_ref(&subscriber), &suspended)
                 .is_none()
@@ -1848,6 +1857,39 @@ mod tests {
         assert!(
             startup_restore_candidate(&remembered, &[unrelated, inactive], &suspended).is_none()
         );
+    }
+
+    #[test]
+    fn idle_subscriber_refresh_keeps_aliases_stable_without_a_watcher_row() {
+        let target = Target {
+            id: "live".into(),
+            identity: vec!["same-device".into()],
+            ..Default::default()
+        };
+        let mut previous = Target {
+            id: "old".into(),
+            ..target.clone()
+        };
+        for _ in 0..3 {
+            let mut refreshed = target.clone();
+            inherit_aliases(&mut refreshed, &[previous]);
+            assert_eq!(refreshed.aliases, ["old"]);
+            previous = refreshed;
+        }
+    }
+
+    #[test]
+    fn resuming_one_peer_preserves_other_suspensions_and_clears_the_last() {
+        let suspended = Mutex::new(BTreeSet::new());
+        record_hid_suspend(&suspended, "first".into(), true);
+        record_hid_suspend(&suspended, "second".into(), true);
+        record_hid_suspend(&suspended, "first".into(), false);
+        assert_eq!(
+            *suspended.lock().unwrap(),
+            BTreeSet::from(["second".into()])
+        );
+        record_hid_suspend(&suspended, "second".into(), false);
+        assert!(suspended.lock().unwrap().is_empty());
     }
 
     #[test]

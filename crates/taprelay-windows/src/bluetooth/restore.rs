@@ -55,7 +55,7 @@ impl Restore {
     pub fn candidate(
         &self,
         state: &Snapshot,
-        suspended: &std::collections::BTreeMap<String, bool>,
+        suspended: &std::collections::BTreeSet<String>,
         now: Instant,
     ) -> Option<String> {
         if !self.pending() || !self.due(now) || state.selected.is_some() {

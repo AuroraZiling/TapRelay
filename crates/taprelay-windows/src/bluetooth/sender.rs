@@ -373,6 +373,15 @@ impl Worker {
                 Ok(None) => {}
             }
             let input_wait = self.schedule.input_wait(Instant::now());
+            if input_wait.is_none()
+                && self.pulses.is_empty()
+                && self.endpoints.iter().all(Option::is_none)
+            {
+                // With no endpoints or deadlines, only a command or shutdown can make
+                // progress. Both unpark this thread after publishing the change.
+                thread::park();
+                continue;
+            }
             let wait = self
                 .pulses
                 .iter()
@@ -687,6 +696,13 @@ fn delivery_wait_error(error: mpsc::RecvTimeoutError) -> BackendError {
 mod tests {
     use super::*;
     use taprelay_core::hid::session::release_volume_pulses;
+
+    #[test]
+    fn idle_sender_handles_consecutive_detach_requests_without_a_receiver() {
+        let sender = Sender::new(Arc::new(AtomicU64::new(1))).unwrap();
+        sender.detach().unwrap();
+        sender.detach().unwrap();
+    }
 
     #[test]
     fn retired_session_report_is_silent_and_does_not_revoke_a_new_session() {

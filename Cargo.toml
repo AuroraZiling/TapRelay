@@ -6,6 +6,7 @@ members = [
     "crates/taprelay-ui",
     "crates/taprelay-app",
 ]
+exclude = ["vendor/nsh-platform-windows"]
 resolver = "2"
 
 [workspace.package]
@@ -23,7 +24,7 @@ tokio = { version = "1.54.1", features = ["sync"] }
 tracing = "0.1.44"
 nsh-core = { git = "https://github.com/longbridge/nsh", rev = "da903ea38cfd4343dbe0fd47151e7bfbad38563a" }
 nsh-base = { git = "https://github.com/longbridge/nsh", rev = "da903ea38cfd4343dbe0fd47151e7bfbad38563a", default-features = false }
-nsh-platform-windows = { git = "https://github.com/longbridge/nsh", rev = "da903ea38cfd4343dbe0fd47151e7bfbad38563a", default-features = false, features = ["svg"] }
+nsh-platform-windows = { path = "vendor/nsh-platform-windows", default-features = false, features = ["svg"] }
 nsh-platform-macos = { git = "https://github.com/longbridge/nsh", rev = "da903ea38cfd4343dbe0fd47151e7bfbad38563a", default-features = false, features = ["svg"] }
 nsh-engine = { git = "https://github.com/longbridge/nsh", rev = "da903ea38cfd4343dbe0fd47151e7bfbad38563a", default-features = false }
 nsh-testing = { git = "https://github.com/longbridge/nsh", rev = "da903ea38cfd4343dbe0fd47151e7bfbad38563a", default-features = false }

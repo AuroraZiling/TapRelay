@@ -130,6 +130,20 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 ```
 
+## NSH Windows backend
+
+- Source: [`nsh-platform-windows` 0.11.0 at `da903ea38cfd4343dbe0fd47151e7bfbad38563a`](https://github.com/longbridge/nsh/tree/da903ea38cfd4343dbe0fd47151e7bfbad38563a/crates/nsh-platform-windows).
+- Copyright 2026 Longbridge <https://longbridge.com>. Licensed under
+  [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0); the upstream
+  notice is retained in `vendor/nsh-platform-windows/LICENSE-APACHE`.
+- Paths: `vendor/nsh-platform-windows/src/`, `build.rs` and `Cargo.toml`.
+  The vendored package contains the library and its build script, without
+  the upstream examples, standalone tests or their fixtures.
+- Modifications: `Cargo.toml` resolves the upstream workspace settings and
+  pins NSH dependencies to the same revision as TapRelay. In `src/gfx.rs`,
+  Direct3D 11 device creation tries WARP software rendering first and falls
+  back to hardware if WARP is unavailable.
+
 ## Maintenance
 
 1. Ordinary Cargo dependency additions/updates: no notice entry by default.

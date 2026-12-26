@@ -51,6 +51,7 @@ struct ScriptWorker {
 
 struct ScriptState {
     now: Instant,
+    wait: Duration,
     workers: Vec<ScriptWorker>,
     calls: Vec<Call>,
     fail_start: bool,
@@ -95,7 +96,8 @@ impl Execution for Script {
         self.state.lock().unwrap().now
     }
 
-    fn wait(&mut self, _: Duration) {
+    fn wait(&mut self, duration: Duration) {
+        self.state.lock().unwrap().wait = duration;
         self.arrived.send(()).unwrap();
         let elapsed = self
             .resume
@@ -156,6 +158,7 @@ impl Harness {
     fn build_with_target(fail_start: bool, remembered: Option<Target>) -> Self {
         let state = Arc::new(Mutex::new(ScriptState {
             now: Instant::now(),
+            wait: Duration::ZERO,
             workers: vec![],
             calls: vec![],
             fail_start,
@@ -358,6 +361,19 @@ fn identity_resolution_stall_after_radio_recovery_restarts_native_owner() {
         h.current() > worker,
         "native identity resolution remained stuck until manual retry"
     );
+}
+
+#[test]
+fn idle_supervisor_waits_for_progress_without_oversleeping_the_stall_deadline() {
+    let h = Harness::new();
+    let worker = h.current();
+    assert_eq!(h.state.lock().unwrap().wait, PROGRESS_INTERVAL);
+    let remaining = Duration::from_millis(20);
+    assert!(h.advance(NATIVE_STALL_TIMEOUT - remaining));
+    assert_eq!(h.current(), worker);
+    assert_eq!(h.state.lock().unwrap().wait, remaining);
+    assert!(h.advance(remaining));
+    assert_ne!(h.current(), worker);
 }
 
 #[test]

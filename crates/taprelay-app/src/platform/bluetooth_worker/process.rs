@@ -96,15 +96,18 @@ impl Worker {
             .context("Bluetooth worker stderr")?;
         let failures = messages.clone();
         let stopping = worker.stopping.clone();
+        let supervisor = thread::current();
         worker.threads.push(
             thread::Builder::new()
                 .name("bluetooth-worker-writer".into())
                 .spawn(move || {
                     if let Err(error) = write_commands(stdin, initial, commands, &stopping) {
                         let _ = failures.try_send(Err(error));
+                        supervisor.unpark();
                     }
                 })?,
         );
+        let supervisor = thread::current();
         worker.threads.push(
             thread::Builder::new()
                 .name("bluetooth-worker-status".into())
@@ -116,6 +119,7 @@ impl Worker {
                                 if messages.send(Ok(message)).is_err() {
                                     break;
                                 }
+                                supervisor.unpark();
                             }
                             Ok(None) => {
                                 let _ = messages
@@ -128,6 +132,7 @@ impl Worker {
                             }
                         }
                     }
+                    supervisor.unpark();
                 })?,
         );
         worker.threads.push(
@@ -202,22 +207,15 @@ fn write_commands(
 ) -> Result<()> {
     // Even an immediate replacement must honor the child's first-frame contract.
     protocol::write(&initial, &mut writer)?;
-    loop {
+    while !stopping.load(Ordering::Acquire)
+        && let Ok(command) = commands.recv()
+    {
         if stopping.load(Ordering::Acquire) {
-            return protocol::write(&Command::Shutdown, &mut writer);
-        }
-        let command = match commands.recv_timeout(Duration::from_millis(5)) {
-            Ok(command) => command,
-            Err(mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                return protocol::write(&Command::Shutdown, &mut writer);
-            }
-        };
-        if stopping.load(Ordering::Acquire) {
-            continue;
+            break;
         }
         protocol::write(&command, &mut writer)?;
     }
+    protocol::write(&Command::Shutdown, &mut writer)
 }
 
 impl WorkerProcess for Worker {

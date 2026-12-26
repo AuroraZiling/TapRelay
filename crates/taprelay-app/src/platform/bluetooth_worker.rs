@@ -25,6 +25,9 @@ use tokio::sync::{oneshot, watch};
 
 pub use child::run as run_child;
 
+const NATIVE_STALL_TIMEOUT: Duration = Duration::from_secs(30);
+const PROGRESS_INTERVAL: Duration = Duration::from_secs(1);
+
 enum Control {
     Select(Option<String>),
     Pair(String),
@@ -337,7 +340,21 @@ impl<E: Execution> Supervisor<E> {
                     return Err(error);
                 }
             }
-            self.execution.wait(Duration::from_millis(5));
+            let wait = if self.profile == Profile::Full
+                || self.pairing.is_some()
+                || self.switching_since.is_some()
+                || !self.pending.is_empty()
+            {
+                Duration::from_millis(5)
+            } else {
+                // Commands, input, IPC replies and pipe failures unpark the supervisor.
+                self.progress_since.map_or(PROGRESS_INTERVAL, |since| {
+                    (since + NATIVE_STALL_TIMEOUT)
+                        .saturating_duration_since(self.execution.now())
+                        .min(PROGRESS_INTERVAL)
+                })
+            };
+            self.execution.wait(wait);
         }
         Ok(())
     }
@@ -530,7 +547,7 @@ impl<E: Execution> Supervisor<E> {
         // IPC and GATT callbacks can stay responsive while a native join is stuck.
         // Only progress from the native control loop proves that it can recover.
         if self.progress_since.is_some_and(|since| {
-            self.execution.now().saturating_duration_since(since) >= Duration::from_secs(30)
+            self.execution.now().saturating_duration_since(since) >= NATIVE_STALL_TIMEOUT
         }) {
             tracing::warn!(activity = ?self.snapshot.activity, profile = ?self.profile,
                 "Native Bluetooth control loop stalled; replacing service owner");

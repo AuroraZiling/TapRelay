@@ -1,4 +1,7 @@
-use super::protocol::{self, Command, Message};
+use super::{
+    PROGRESS_INTERVAL,
+    protocol::{self, Command, Message},
+};
 use crate::platform::native::bluetooth::{BleHandle, Request};
 use anyhow::{Result, bail};
 use std::{
@@ -6,6 +9,11 @@ use std::{
     sync::mpsc,
     thread,
     time::{Duration, Instant},
+};
+#[cfg(windows)]
+use std::{
+    sync::Arc,
+    task::{Context, Wake, Waker},
 };
 use taprelay_core::{
     command::{COMMAND_TTL, CommandPhase, QueuedCommand},
@@ -36,6 +44,10 @@ pub fn run() -> Result<()> {
     }
     let link = handle.input_link();
     let (tx, commands) = mpsc::sync_channel(1024);
+    #[cfg(windows)]
+    let worker = thread::current();
+    #[cfg(windows)]
+    let waker = Waker::from(Arc::new(NativeWake(worker.clone())));
     thread::Builder::new()
         .name("bluetooth-worker-reader".into())
         .spawn(move || {
@@ -43,7 +55,12 @@ pub fn run() -> Result<()> {
                 if tx.send(command).is_err() {
                     break;
                 }
+                #[cfg(windows)]
+                worker.unpark();
             }
+            drop(tx);
+            #[cfg(windows)]
+            worker.unpark();
         })?;
     let mut last_status = None;
     let mut progress_at = Instant::now();
@@ -51,7 +68,19 @@ pub fn run() -> Result<()> {
     'worker: loop {
         #[cfg(target_os = "macos")]
         handle.poll();
-        let Some(batch) = command_batch(&commands) else {
+        #[cfg(windows)]
+        let idle = profile == taprelay_core::hid::Profile::MediaOnly
+            && pending.is_empty()
+            && !handle.state.borrow().ready;
+        #[cfg(target_os = "macos")]
+        let first = commands.recv_timeout(Duration::from_millis(5));
+        #[cfg(windows)]
+        let first = if idle {
+            idle_command(&commands, &handle.state, &waker, progress_at)
+        } else {
+            commands.recv_timeout(Duration::from_millis(5))
+        };
+        let Some(batch) = command_batch(&commands, first) else {
             break;
         };
         for command in batch {
@@ -187,13 +216,48 @@ pub fn run() -> Result<()> {
         }
         if Instant::now() >= progress_at {
             protocol::write(&Message::NativeProgress(handle.progress()), &mut stdout)?;
-            progress_at = Instant::now() + Duration::from_secs(1);
+            progress_at = Instant::now() + PROGRESS_INTERVAL;
         }
     }
     link.set_mapping_profile(false);
     link.end();
     drop(handle);
     Ok(())
+}
+
+#[cfg(windows)]
+struct NativeWake(thread::Thread);
+
+#[cfg(windows)]
+impl Wake for NativeWake {
+    fn wake(self: Arc<Self>) {
+        self.0.unpark();
+    }
+}
+
+#[cfg(windows)]
+fn idle_command(
+    commands: &mpsc::Receiver<Command>,
+    state: &watch::Receiver<Snapshot>,
+    waker: &Waker,
+    progress_at: Instant,
+) -> Result<Command, mpsc::RecvTimeoutError> {
+    match commands.try_recv() {
+        Ok(command) => return Ok(command),
+        Err(mpsc::TryRecvError::Disconnected) => return Err(mpsc::RecvTimeoutError::Disconnected),
+        Err(mpsc::TryRecvError::Empty) => {}
+    }
+    // Poll a clone so the status publisher still sees the change, including on shutdown.
+    let mut updates = state.clone();
+    let mut changed = std::pin::pin!(updates.changed());
+    if changed
+        .as_mut()
+        .poll(&mut Context::from_waker(waker))
+        .is_pending()
+    {
+        thread::park_timeout(progress_at.saturating_duration_since(Instant::now()));
+    }
+    commands.recv_timeout(Duration::ZERO)
 }
 
 fn changed_status<'a>(
@@ -236,8 +300,11 @@ fn changed_status<'a>(
 // Pump Core Bluetooth once per bounded IPC batch, not once per mouse sample.
 // The scheduler can then coalesce unsent motion without accumulating 1 ms of
 // run-loop waiting for every event from a high-polling-rate mouse.
-fn command_batch(commands: &mpsc::Receiver<Command>) -> Option<impl Iterator<Item = Command> + '_> {
-    let first = match commands.recv_timeout(Duration::from_millis(5)) {
+fn command_batch(
+    commands: &mpsc::Receiver<Command>,
+    first: Result<Command, mpsc::RecvTimeoutError>,
+) -> Option<impl Iterator<Item = Command> + '_> {
+    let first = match first {
         Ok(command) => Some(command),
         Err(mpsc::RecvTimeoutError::Timeout) => None,
         Err(mpsc::RecvTimeoutError::Disconnected) => return None,
@@ -313,9 +380,39 @@ mod tests {
     #[test]
     fn idle_batch_is_empty_and_disconnection_ends_the_worker() {
         let (tx, rx) = mpsc::channel();
-        assert_eq!(command_batch(&rx).unwrap().count(), 0);
+        assert_eq!(
+            command_batch(&rx, rx.recv_timeout(Duration::ZERO))
+                .unwrap()
+                .count(),
+            0
+        );
         drop(tx);
-        assert!(command_batch(&rx).is_none());
+        assert!(command_batch(&rx, rx.recv_timeout(Duration::ZERO)).is_none());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn idle_wait_keeps_native_updates_unread_and_drains_commands_before_eof() {
+        let (tx, rx) = mpsc::channel();
+        let (updates, mut state) = watch::channel(Snapshot::default());
+        let waker = Waker::from(Arc::new(NativeWake(thread::current())));
+        let deadline = Instant::now() + PROGRESS_INTERVAL;
+        updates.send_modify(|s| s.service = true);
+        assert!(matches!(
+            idle_command(&rx, &state, &waker, deadline),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        assert!(state.borrow_and_update().has_changed());
+        tx.send(Command::Shutdown).unwrap();
+        drop(tx);
+        assert!(matches!(
+            idle_command(&rx, &state, &waker, deadline),
+            Ok(Command::Shutdown)
+        ));
+        assert!(matches!(
+            idle_command(&rx, &state, &waker, deadline),
+            Err(mpsc::RecvTimeoutError::Disconnected)
+        ));
     }
 
     #[cfg(windows)]
@@ -324,11 +421,13 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         tx.send(Command::Refresh).unwrap();
         tx.send(Command::Shutdown).unwrap();
-        let mut batch = command_batch(&rx).unwrap();
+        let mut batch = command_batch(&rx, rx.recv_timeout(Duration::ZERO)).unwrap();
         assert!(matches!(batch.next(), Some(Command::Refresh)));
         assert!(batch.next().is_none());
         assert!(matches!(
-            command_batch(&rx).unwrap().next(),
+            command_batch(&rx, rx.recv_timeout(Duration::ZERO))
+                .unwrap()
+                .next(),
             Some(Command::Shutdown)
         ));
     }
@@ -343,7 +442,9 @@ mod tests {
         tx.send(Command::Shutdown).unwrap();
         drop(tx);
         for start in [0, 256] {
-            let batch: Vec<_> = command_batch(&rx).unwrap().collect();
+            let batch: Vec<_> = command_batch(&rx, rx.recv_timeout(Duration::ZERO))
+                .unwrap()
+                .collect();
             assert_eq!(batch.len(), 256);
             for (index, command) in batch.into_iter().enumerate() {
                 assert!(
@@ -352,9 +453,12 @@ mod tests {
             }
         }
         assert!(matches!(
-            command_batch(&rx).unwrap().collect::<Vec<_>>().as_slice(),
+            command_batch(&rx, rx.recv_timeout(Duration::ZERO))
+                .unwrap()
+                .collect::<Vec<_>>()
+                .as_slice(),
             [Command::Shutdown]
         ));
-        assert!(command_batch(&rx).is_none());
+        assert!(command_batch(&rx, rx.recv_timeout(Duration::ZERO)).is_none());
     }
 }

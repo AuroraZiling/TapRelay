@@ -921,8 +921,10 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
         }
     });
 
-    let ctx_star_lbl = ctx.clone();
-    let ctx_star_a11y = ctx.clone();
+    let star_label = computed({
+        let ctx = ctx.clone();
+        move || SharedString::from(ctx.tr("settings.star"))
+    });
     let ctx_star_cmd = ctx.clone();
 
     let star_banner = view()
@@ -948,34 +950,24 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
                 .flex_row()
                 .items_center()
                 .flex_wrap()
-                .child(
-                    text(move || star_parts.with(|(prefix, _)| prefix.clone()))
-                        .text_size(BODY_SMALL)
-                        .line_height(LineHeight::Multiple(1.25))
-                        .text_color(adaptive_color(|p| p.foreground)),
-                )
+                .text_size(BODY_SMALL)
+                .line_height(LineHeight::Multiple(1.25))
+                .text_color(adaptive_color(|p| p.foreground))
+                .child(text(move || star_parts.with(|(prefix, _)| prefix.clone())))
                 .child(
                     Button::link()
-                        .medium()
                         .test_id("star-repository")
                         .role(AccessibilityRole::Link)
                         .text_color(adaptive_color(|p| p.star_link_foreground))
-                        .label(move || SharedString::from(ctx_star_lbl.tr("settings.star")))
-                        .optional_accessibility_label(move || {
-                            Some(SharedString::from(ctx_star_a11y.tr("settings.star")))
-                        })
+                        .child(text(star_label))
+                        .optional_accessibility_label(move || Some(star_label.get()))
                         .with_style(|b| b.h(Length::Auto).py(px(0.0)))
                         .on_press(move || {
                             ctx_star_cmd
                                 .dispatch(UiCommand::App(Action::Repository, String::new()));
                         }),
                 )
-                .child(
-                    text(move || star_parts.with(|(_, suffix)| suffix.clone()))
-                        .text_size(BODY_SMALL)
-                        .line_height(LineHeight::Multiple(1.25))
-                        .text_color(adaptive_color(|p| p.foreground)),
-                ),
+                .child(text(move || star_parts.with(|(_, suffix)| suffix.clone()))),
         );
 
     let ctx_title = ctx.clone();

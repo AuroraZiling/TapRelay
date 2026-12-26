@@ -199,16 +199,16 @@ fn render_mapping_row(ctx: &UiContext, row_sig: ReadSignal<MappingRow>) -> AnyEl
         .optional_accessibility_label(move || Some(edit_label.get()))
         .disabled(mapping_busy)
         .with_style(move |b| {
-            b.on_layout(move |_: &Bounds<Points>| {
-                if ctx_edit_focus.take_pending_focus(&edit_focus_id) {
-                    edit_ref.focus();
-                }
-            })
+            b.tooltip(reactive_tooltip(edit_label))
+                .on_layout(move |_: &Bounds<Points>| {
+                    if ctx_edit_focus.take_pending_focus(&edit_focus_id) {
+                        edit_ref.focus();
+                    }
+                })
         })
         .on_press(move || {
             ctx_edit.dispatch(UiCommand::Mapping("edit", id_for_edit.clone()));
-        })
-        .with_style(move |b| b.tooltip(reactive_tooltip(edit_label)));
+        });
 
     let ctx_del_lbl = ctx.clone();
     let delete_label =

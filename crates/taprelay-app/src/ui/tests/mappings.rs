@@ -4,14 +4,14 @@ use crate::{
     config::{Config, Language},
     runtime::CapturePhase,
 };
-use nsh_core::{Command, NodeId};
+use nsh_core::{Bounds, Command, NodeId, Points};
 use taprelay_core::{
     function::{FunctionId, Shortcut},
     input::{InputCode, InputEvent, MouseButton},
     mapping::{CustomMapping, MappingOutput},
 };
 
-use super::support::{TestSession, open, open_with_config};
+use super::support::{FocusObserver, TestSession, open, open_with_config};
 use crate::ui::context::UiCommand;
 
 fn node_id_by_test_id(session: &TestSession, test_id: &str) -> Option<NodeId> {
@@ -617,4 +617,357 @@ fn records_input_selects_a_filtered_output_and_saves_through_controls() {
             modifiers: 0,
         }
     );
+}
+
+#[test]
+fn returning_from_existing_mapping_editor_restores_focus_and_preserves_tooltip() {
+    let mut config = Config::default();
+    config.options.language = Language::from_name("en").unwrap();
+    config.wizard.dismissed = true;
+    config.custom_mappings.push(CustomMapping {
+        id: 1,
+        name: "Speed".into(),
+        enabled: true,
+        shortcuts: vec![Shortcut::keyboard(Default::default(), 0x77)],
+        output: MappingOutput::Keyboard {
+            usage: 5,
+            modifiers: 0,
+        },
+        groups: Default::default(),
+    });
+
+    let mut session = open_with_config(900.0, 500.0, config, None);
+    session.settle();
+    session.app.press("id:0-1").unwrap();
+    session.settle();
+    session.app.press("id:custom-mappings").unwrap();
+
+    // 1. Esc from existing mapping editor restores focus to `mapping-edit-1`, so Enter reopens it.
+    session.app.press("id:mapping-edit-1").unwrap();
+    assert!(session.handle.read(|_, ui| ui.mapping.editor));
+
+    session.app.clear_commands();
+    session.app.press_key("escape").unwrap();
+    session.settle();
+    assert!(!session.handle.read(|_, ui| ui.mapping.editor));
+    assert_eq!(
+        last_focused_command(&session),
+        node_id_by_test_id(&session, "mapping-edit-1")
+    );
+
+    session.app.press_key("enter").unwrap();
+    assert!(session.handle.read(|_, ui| ui.mapping.editor));
+    assert_eq!(session.handle.read(|_, ui| ui.mapping.name), "Speed");
+
+    // 2. Back button also restores focus to `mapping-edit-1`.
+    session.app.clear_commands();
+    session.app.press("id:mapping-back").unwrap();
+    session.settle();
+    assert!(!session.handle.read(|_, ui| ui.mapping.editor));
+    assert_eq!(
+        last_focused_command(&session),
+        node_id_by_test_id(&session, "mapping-edit-1")
+    );
+
+    // 3. Saving an edited existing mapping restores focus to `mapping-edit-1` and tooltip works.
+    session.app.press_key("enter").unwrap();
+    session.app.clear("id:mapping-name").unwrap();
+    session
+        .app
+        .type_text("id:mapping-name", "Speed 2x")
+        .unwrap();
+    session.app.clear_commands();
+    session.app.press("id:mapping-save").unwrap();
+    session.settle();
+    assert!(!session.handle.read(|_, ui| ui.mapping.editor));
+    assert_eq!(
+        last_focused_command(&session),
+        node_id_by_test_id(&session, "mapping-edit-1")
+    );
+
+    session.app.hover("id:mapping-edit-1").unwrap();
+    session.app.wait(Duration::from_millis(600)).unwrap();
+    assert!(session.app.screen().shows("Edit Speed 2x"));
+
+    // 4. Returning from a new mapping restores focus to `mapping-create`.
+    session.app.press("id:mapping-create").unwrap();
+    session.app.clear_commands();
+    session.app.press_key("escape").unwrap();
+    session.settle();
+    assert_eq!(
+        last_focused_command(&session),
+        node_id_by_test_id(&session, "mapping-create")
+    );
+}
+
+fn bounds_overlap(a: Bounds<Points>, b: Bounds<Points>) -> bool {
+    let overlap = a.intersect(&b);
+    overlap.size.width > Points::ZERO && overlap.size.height > Points::ZERO
+}
+
+fn assert_output_controls_do_not_overlap(
+    session: &TestSession,
+    control_id: &str,
+    expect_modifiers: bool,
+) {
+    let left_col = session
+        .app
+        .screen()
+        .layout("id:mapping-input-column")
+        .unwrap()
+        .expect("left column must be laid out")
+        .bounds;
+    let right_col = session
+        .app
+        .screen()
+        .layout("id:mapping-output-column")
+        .unwrap()
+        .expect("right column must be laid out")
+        .bounds;
+    let control = session
+        .app
+        .screen()
+        .layout(&format!("id:{control_id}"))
+        .unwrap()
+        .expect("output control must be laid out")
+        .bounds;
+
+    assert!(
+        !bounds_overlap(control, left_col),
+        "control `{control_id}` {control:?} overlapped left column {left_col:?}"
+    );
+    assert!(
+        control.origin.x >= right_col.origin.x - Points(1.0)
+            && control.origin.x + control.size.width
+                <= right_col.origin.x + right_col.size.width + Points(1.0),
+        "control `{control_id}` {control:?} escaped right column {right_col:?}"
+    );
+
+    // Every rendered text child inside the output control must fit within its button bounds
+    // and never spill into the left column or modifier checkboxes.
+    for node in session.app.screen().layout_nodes() {
+        if !node.hidden
+            && node.bounds.origin.y >= control.origin.y - Points(1.0)
+            && node.bounds.origin.y + node.bounds.size.height
+                <= control.origin.y + control.size.height + Points(1.0)
+            && node.bounds.origin.x >= right_col.origin.x - Points(1.0)
+            && node.bounds.origin.x < control.origin.x + control.size.width
+            && node.test_id.is_none()
+        {
+            assert!(
+                !bounds_overlap(node.bounds, left_col),
+                "child inside `{control_id}` {:?} overlapped left column {left_col:?}",
+                node.bounds
+            );
+        }
+    }
+
+    if expect_modifiers {
+        for idx in 0..4 {
+            let mod_bounds = session
+                .app
+                .screen()
+                .layout(&format!("id:output-modifier-{idx}"))
+                .unwrap()
+                .expect("modifier checkbox must be laid out")
+                .bounds;
+            assert!(
+                !bounds_overlap(control, mod_bounds),
+                "control `{control_id}` {control:?} overlapped modifier {idx} {mod_bounds:?}"
+            );
+            assert!(
+                !bounds_overlap(mod_bounds, left_col),
+                "modifier {idx} {mod_bounds:?} overlapped left column {left_col:?}"
+            );
+        }
+    } else {
+        for idx in 0..4 {
+            assert!(
+                !session
+                    .app
+                    .screen()
+                    .matches(&format!("id:output-modifier-{idx}"))
+                    .unwrap()
+            );
+        }
+    }
+}
+
+#[test]
+fn compact_and_wide_mapping_output_controls_avoid_overlap_and_remain_tab_reachable() {
+    for language in ["en", "zh-CN"] {
+        for (width, height) in [(900.0, 500.0), (1280.0, 650.0)] {
+            for collapsed in [false, true] {
+                let mut config = Config::default();
+                config.options.language = Language::from_name(language).unwrap();
+                config.options.sidebar_collapsed = collapsed;
+                config.wizard.dismissed = true;
+
+                let mut session = open_with_config(width, height, config, None);
+                let focus = FocusObserver::install(&mut session.app);
+                session.settle();
+                session.app.press("id:0-1").unwrap();
+                session.settle();
+                session.app.press("id:custom-mappings").unwrap();
+                session.app.press("id:mapping-create").unwrap();
+
+                // Before recording (record mode, keyboard output): no overlap, Tab reaches record + 4 modifiers.
+                assert_output_controls_do_not_overlap(&session, "mapping-record-output", true);
+                focus.tab_to(&mut session.app, "mapping-record-output", 24);
+                for idx in 0..4 {
+                    focus.tab_to(&mut session.app, &format!("output-modifier-{idx}"), 16);
+                }
+
+                // While recording output: cancel button and modifiers do not overlap.
+                session.app.press("id:mapping-record-output").unwrap();
+                session.wait_until(|c, _| c.recording());
+                assert_output_controls_do_not_overlap(&session, "mapping-cancel-output", true);
+                session.app.press("id:mapping-cancel-output").unwrap();
+                session.wait_until(|c, _| !c.recording());
+
+                // Manual selection mode (keyboard output): no overlap, Tab reaches modifiers.
+                session.app.press("id:entry-mode-1").unwrap();
+                assert_output_controls_do_not_overlap(&session, "mapping-output-choice", true);
+                for idx in 0..4 {
+                    focus.tab_to(&mut session.app, &format!("output-modifier-{idx}"), 24);
+                }
+
+                // Mouse output hides modifiers cleanly in both modes.
+                session.handle.update(true, |controller, ui| {
+                    controller
+                        .mapping_command(ui, "select-output", "mouse/0")
+                        .unwrap();
+                });
+                session.app.run_for(Duration::ZERO).unwrap();
+                assert_output_controls_do_not_overlap(&session, "mapping-output-choice", false);
+                session.app.press("id:entry-mode-0").unwrap();
+                assert_output_controls_do_not_overlap(&session, "mapping-record-output", false);
+            }
+        }
+    }
+}
+
+#[test]
+fn manual_output_search_matches_key_category_and_combined_category_key_in_both_locales() {
+    for (language, keyboard_cat, mouse_cat, combined_f9) in [
+        ("en", "Keyboard", "Mouse", "Keyboard F9"),
+        ("zh-CN", "键盘", "鼠标", "键盘 F9"),
+    ] {
+        let mut config = Config::default();
+        config.options.language = Language::from_name(language).unwrap();
+        config.wizard.dismissed = true;
+
+        let mut session = open_with_config(900.0, 500.0, config, None);
+        session.settle();
+        session.app.press("id:0-1").unwrap();
+        session.settle();
+        session.app.press("id:custom-mappings").unwrap();
+        session.app.press("id:mapping-create").unwrap();
+        session.app.press("id:entry-mode-1").unwrap();
+
+        let mut selected_values = Vec::new();
+        for query in ["F9", combined_f9] {
+            // Reset output to a different key first so each query genuinely changes selection.
+            session.handle.update(true, |controller, ui| {
+                controller
+                    .mapping_command(ui, "select-output", "key/4")
+                    .unwrap();
+            });
+            session.app.run_for(Duration::ZERO).unwrap();
+
+            session.app.press("id:mapping-output-choice").unwrap();
+            assert_eq!(
+                session
+                    .app
+                    .screen()
+                    .input_text("id:mapping-output-search")
+                    .unwrap()
+                    .unwrap_or(""),
+                "",
+                "search box must start empty on each open ({language}: {query})"
+            );
+            session
+                .app
+                .type_text("id:mapping-output-search", query)
+                .unwrap();
+            session.app.press("role:option[F9]").unwrap();
+            session.settle();
+
+            let chosen = session.handle.read(|_, ui| ui.mapping.selected_output);
+            assert_eq!(chosen.label, "F9");
+            assert_eq!(chosen.value, "key/66");
+            selected_values.push(chosen.value);
+        }
+        assert_eq!(selected_values, vec!["key/66", "key/66"]);
+
+        // Searching category alone finds keyboard items (excluding mouse items); searching mouse
+        // category finds mouse items.
+        let first_keyboard_label = session.handle.read(|_, ui| {
+            ui.mapping
+                .output_options
+                .iter()
+                .find(|opt| !opt.is_mouse)
+                .expect("keyboard option must exist")
+                .label
+                .clone()
+        });
+        let mouse_left_label = session.handle.read(|_, ui| {
+            ui.mapping
+                .output_options
+                .iter()
+                .find(|opt| opt.value == "mouse/0")
+                .expect("mouse/0 option must exist")
+                .label
+                .clone()
+        });
+        session.app.press("id:mapping-output-choice").unwrap();
+        session
+            .app
+            .type_text("id:mapping-output-search", keyboard_cat)
+            .unwrap();
+        assert!(
+            session
+                .app
+                .screen()
+                .matches(&format!("role:option[{first_keyboard_label}]"))
+                .unwrap()
+        );
+        assert!(
+            !session
+                .app
+                .screen()
+                .matches(&format!("role:option[{mouse_left_label}]"))
+                .unwrap()
+        );
+        session.app.press_key("escape").unwrap();
+
+        session.app.press("id:mapping-output-choice").unwrap();
+        session
+            .app
+            .type_text("id:mapping-output-search", mouse_cat)
+            .unwrap();
+        session
+            .app
+            .press(&format!("role:option[{mouse_left_label}]"))
+            .unwrap();
+        session.settle();
+        assert_eq!(
+            session
+                .handle
+                .read(|_, ui| ui.mapping.selected_output.value),
+            "mouse/0"
+        );
+
+        // Unmatched query shows the empty state.
+        let empty_msg = session
+            .handle
+            .read(|c, _| c.tr("mappings.no_output_matches"));
+        session.app.press("id:mapping-output-choice").unwrap();
+        session
+            .app
+            .type_text("id:mapping-output-search", "no-such-output-zzz")
+            .unwrap();
+        assert!(session.app.screen().shows(&empty_msg));
+        session.app.press_key("escape").unwrap();
+    }
 }

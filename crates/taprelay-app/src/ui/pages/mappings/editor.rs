@@ -583,7 +583,7 @@ fn render_right_column(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
     let is_record_mode = computed(move || entry_mode.get() == 0);
     let ctx_rec = ctx.clone();
     let ctx_manual = ctx.clone();
-    let output_control = view().flex_1().min_w(px(0.0)).max_w(rems(12.0)).child(
+    let output_control = view().flex_1().min_w(rems(12.5)).max_w(rems(20.0)).child(
         when(is_record_mode, move || {
             render_output_record_control(&ctx_rec, busy, capture_slot)
         })
@@ -600,6 +600,7 @@ fn render_right_column(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
         .test_id("mapping-output-controls")
         .w_full()
         .flex_row()
+        .flex_wrap()
         .items_center()
         .gap(rems(0.5))
         .child(output_control)
@@ -813,6 +814,7 @@ fn render_output_modifiers(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
 
     let mut row = view()
         .flex_row()
+        .flex_wrap()
         .items_center()
         .gap(rems(0.5))
         .flex_shrink_0();

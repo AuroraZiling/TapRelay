@@ -194,6 +194,11 @@ fn searchable_select_filters_by_category_and_label_in_headless() {
     ];
     assert_eq!(filter_searchable_options(&sample, "mouse").len(), 1);
     assert_eq!(filter_searchable_options(&sample, "SPACE").len(), 1);
+    assert_eq!(
+        filter_searchable_options(&sample, "keyboard space").len(),
+        1
+    );
+    assert_eq!(filter_searchable_options(&sample, "mouse left").len(), 1);
     assert!(filter_searchable_options(&sample, "unmatched").is_empty());
 
     let (mut app, _) = start_component::<SearchableSelectHarness>();
@@ -213,7 +218,7 @@ fn searchable_select_filters_by_category_and_label_in_headless() {
     app.wait_for_gone("role:listbox", WAIT_TIMEOUT).unwrap();
     app.press("role:combobox").unwrap();
     app.wait_for("id:output-search").unwrap();
-    app.type_text("id:output-search", "Space").unwrap();
+    app.type_text("id:output-search", "Keyboard Space").unwrap();
     app.wait_for("text:Space Bar").unwrap();
     app.press("text:Space Bar").unwrap();
     app.wait_for("text:Output: key_space").unwrap();

@@ -264,7 +264,10 @@ impl Button {
     }
 
     pub fn with_style(mut self, f: impl FnOnce(ButtonElement) -> ButtonElement + 'static) -> Self {
-        self.custom_style = Some(Box::new(f));
+        self.custom_style = Some(match self.custom_style.take() {
+            Some(prev) => Box::new(move |el| f(prev(el))),
+            None => Box::new(f),
+        });
         self
     }
 }
@@ -592,6 +595,8 @@ impl IntoElement for Button {
             let fg_lbl = fg_color.clone();
             el = el.child(
                 text(move || label_prop.get())
+                    .min_w(px(0.0))
+                    .max_w_full()
                     .text_size(font_len)
                     .text_color(move || fg_lbl())
                     .truncate(),

@@ -47,6 +47,10 @@ pub fn matches_search_query(option: &SearchableOption, query: &str) -> bool {
     let needle = trimmed.to_lowercase();
     option.label.to_lowercase().contains(&needle)
         || option.category.to_lowercase().contains(&needle)
+        || (!option.category.is_empty()
+            && format!("{} {}", option.category, option.label)
+                .to_lowercase()
+                .contains(&needle))
 }
 
 pub fn filter_searchable_options<'a>(
@@ -185,9 +189,15 @@ impl IntoElement for SearchableSelect {
                 .get()
                 .into_iter()
                 .map(|opt| {
+                    let combined = (!opt.category.is_empty())
+                        .then(|| SharedString::from(format!("{} {}", opt.category, opt.label)));
                     let mut item = SelectItem::new(opt.value, opt.label);
                     if !opt.category.is_empty() {
-                        item = item.keywords([opt.category.clone()]);
+                        let mut keywords = vec![opt.category.clone()];
+                        if let Some(full) = combined {
+                            keywords.push(full);
+                        }
+                        item = item.keywords(keywords);
                         if show_groups {
                             item = item.group(opt.category);
                         }

@@ -211,8 +211,8 @@ fn render_test(ctx: &UiContext, row: Memo<FunctionBindingRow>) -> AnyElement {
     let ready = computed(move || ui.with(|u| u.receiver_next_allowed && u.ready));
     let active = computed(move || row.with(|r| r.enabled && !r.shortcuts.is_empty()));
     let paused = computed(move || ui.with(|u| !u.listening));
-    let initial = ui.with_untracked(|u| u.input_count);
-    let hits = computed(move || ui.with(|u| u.input_count.saturating_sub(initial)));
+    let initial = ui.with_untracked(|u| u.play_pause_count);
+    let hits = computed(move || ui.with(|u| u.play_pause_count.saturating_sub(initial)));
     let assignments = ctx.scope_assignments;
     let ctx_count = ctx.clone();
     let status = computed(move || {

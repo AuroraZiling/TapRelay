@@ -1,6 +1,9 @@
 use crate::config::{Config, Language};
 use nsh_core::prelude::px;
-use taprelay_core::function::{FunctionId, Shortcut};
+use taprelay_core::{
+    function::{FunctionId, Shortcut},
+    mapping::{CustomMapping, MappingOutput},
+};
 
 use super::support::{
     TestSession, open_with_config, open_with_transport,
@@ -226,18 +229,6 @@ fn first_run_only_enables_play_pause_after_a_valid_capture_and_shows_the_key_for
     );
     session.app.pause_clock().unwrap();
     session.handle.with(|ctx| ctx.set_auto_pump(false));
-    session.handle.update(false, |_, ui| ui.input_count += 1);
-    session.app.run_for(std::time::Duration::ZERO).unwrap();
-    let displayed = session
-        .app
-        .screen()
-        .match_texts("id:wizard-input-count")
-        .unwrap()
-        .join("");
-    assert_eq!(
-        displayed,
-        crate::i18n::tr_count("en", "wizard.input.count", 1)
-    );
     session
         .handle
         .update(false, |_, ui| ui.receiver_next_allowed = false);
@@ -265,16 +256,74 @@ fn first_run_only_enables_play_pause_after_a_valid_capture_and_shows_the_key_for
     );
 }
 
-#[test]
-fn resumed_playback_test_shows_the_saved_keys_and_where_to_try_them() {
+fn resume_playback_test(mut config: Config) -> TestSession {
     let receiver = Receiver::new();
     receiver.state.lock().unwrap().selected = Some("tablet".into());
     receiver.connected();
-    let mut config = super::scopes::scope_config();
     config.remembered_device = Some(crate::config::Device::from_target(
         &receiver.state.lock().unwrap().targets[0],
     ));
     config.wizard.page = 3;
+    let mut session = start_setup(config, &receiver);
+    session.wait_until(|_, ui| ui.listening && ui.ready);
+    session
+}
+
+#[test]
+fn playback_test_excludes_other_shortcuts_and_custom_mappings() {
+    let mut config = Config::default();
+    for (id, key) in [
+        (FunctionId::MediaPlayPause, 0x77),
+        (FunctionId::MediaNext, 0x78),
+    ] {
+        let binding = config.functions.get_mut(&id).unwrap();
+        binding.enabled = true;
+        binding.shortcuts = vec![Shortcut::keyboard(Default::default(), key)];
+    }
+    config.custom_mappings.push(CustomMapping {
+        id: 1,
+        name: "Editor".into(),
+        enabled: true,
+        shortcuts: vec![Shortcut::keyboard(Default::default(), 0x79)],
+        output: MappingOutput::Keyboard {
+            usage: 5,
+            modifiers: 0,
+        },
+        groups: Default::default(),
+    });
+    let mut session = resume_playback_test(config);
+    for (key, total, hits) in [
+        (0x78, 1, 0),
+        (0x79, 2, 0),
+        (0x77, 3, 1),
+        (0x78, 4, 1),
+        (0x77, 5, 2),
+    ] {
+        session.handle.update(false, move |controller, _| {
+            controller.runtime.headless_press_key(key).unwrap();
+        });
+        session.settle();
+        assert_eq!(session.handle.read(|_, ui| ui.input_count), total);
+        let expected = if hits == 0 {
+            crate::i18n::tr("en", "wizard.input.waiting")
+        } else {
+            crate::i18n::tr_count("en", "wizard.input.count", hits)
+        };
+        assert_eq!(
+            session
+                .app
+                .screen()
+                .match_texts("id:wizard-input-count")
+                .unwrap()
+                .join(""),
+            expected
+        );
+    }
+}
+
+#[test]
+fn resumed_playback_test_shows_the_saved_keys_and_where_to_try_them() {
+    let mut config = super::scopes::scope_config();
     config
         .foreground_app_rules
         .toggle_scope(FunctionId::MediaPlayPause, "work");
@@ -287,8 +336,7 @@ fn resumed_playback_test_shows_the_saved_keys_and_where_to_try_them() {
         Shortcut::keyboard(Default::default(), 0x77),
         Shortcut::keyboard(Default::default(), 0x78),
     ];
-    let mut session = start_setup(config, &receiver);
-    session.wait_until(|_, ui| ui.listening && ui.ready);
+    let session = resume_playback_test(config);
     let keys = session
         .app
         .screen()

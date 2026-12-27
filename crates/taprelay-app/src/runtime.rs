@@ -54,6 +54,7 @@ pub struct Runtime {
     pub remembered_device: Option<Device>,
     pub state: Snapshot,
     pub matched: u64,
+    pub play_pause_matches: u64,
     pub delivered: u64,
     pub error: Option<String>,
     pub listening: bool,
@@ -197,6 +198,7 @@ impl Runtime {
             remembered_device: config.remembered_device,
             state: Snapshot::default(),
             matched: 0,
+            play_pause_matches: 0,
             delivered: 0,
             error: None,
             listening: false,
@@ -744,6 +746,9 @@ impl Runtime {
                 }
                 RoutedOutput::Feedback { binding, action } => {
                     self.matched += 1;
+                    if binding.function == FunctionId::MediaPlayPause {
+                        self.play_pause_matches += 1;
+                    }
                     tracing::info!(?binding, ?action, "Input recognized");
                 }
                 RoutedOutput::Function {

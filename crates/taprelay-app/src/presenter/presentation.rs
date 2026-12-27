@@ -214,6 +214,7 @@ pub struct Presentation {
     pub problem_retry_allowed: bool,
     pub problem_busy: bool,
     pub input_count: u64,
+    pub play_pause_count: u64,
     pub progress_message: String,
     pub state_color: i32,
     pub app_directory: String,

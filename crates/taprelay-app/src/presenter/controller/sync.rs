@@ -396,6 +396,7 @@ impl Controller {
                 .unwrap_or_default(),
         };
         ui.input_count = self.runtime.matched;
+        ui.play_pause_count = self.runtime.play_pause_matches;
         ui.progress_message = if self.runtime.slow() {
             self.tr(keys::RUNTIME_SLOW)
         } else if self.exit.is_some() {

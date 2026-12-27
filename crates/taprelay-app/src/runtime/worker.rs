@@ -28,6 +28,7 @@ pub struct View {
     remembered_device: Option<Device>,
     pub state: Snapshot,
     pub matched: u64,
+    pub play_pause_matches: u64,
     pub listening: bool,
     pub passthrough: bool,
     capture: Option<CaptureSession>,
@@ -47,6 +48,7 @@ impl View {
             remembered_device: runtime.remembered_device.clone(),
             state: runtime.state.clone(),
             matched: runtime.matched,
+            play_pause_matches: runtime.play_pause_matches,
             listening: runtime.listening,
             passthrough: runtime.passthrough_epoch() != 0
                 && runtime.state.ready
@@ -489,6 +491,33 @@ impl RuntimeHandle {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .map(CaptureCancelRect::from_tuple)
+    }
+    #[cfg(test)]
+    pub(crate) fn headless_press_key(&mut self, key: u8) -> Result<()> {
+        use taprelay_core::{
+            input::InputCode,
+            input_router::{InputRouter, RoutedInput},
+        };
+
+        self.update(move |runtime| {
+            let mut router = InputRouter::new(&runtime.functions, runtime.bindings_revision);
+            router.update_mappings(&runtime.custom_mappings);
+            router.set_foreground_app_rules(&runtime.foreground_app_rules);
+            router.set_listening(runtime.listening);
+            for down in [true, false] {
+                let event = InputEvent {
+                    code: InputCode::Key(key),
+                    down,
+                    captured: Instant::now(),
+                };
+                runtime.sender.try_send(RoutedInput::Edge {
+                    event,
+                    result: router.route_event(event),
+                })?;
+            }
+            runtime.headless_tick();
+            Ok(())
+        })
     }
     #[cfg(test)]
     pub(crate) fn headless_left_click(&mut self, x: i32, y: i32) -> Result<()> {

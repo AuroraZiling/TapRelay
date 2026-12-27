@@ -259,20 +259,30 @@ fn deleting_an_unused_group_keeps_it_on_save_failure_and_allows_retry() {
     assert!(session.handle.read(|_, ui| ui.groups.error.is_empty()));
 }
 
+fn picker_application(session: &TestSession) -> (PathBuf, &'static str) {
+    if cfg!(target_os = "macos") {
+        let app = session.path().join("Editor.app");
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        std::fs::write(
+            app.join("Contents/Info.plist"),
+            br#"<?xml version="1.0"?><plist version="1.0"><dict>
+            <key>CFBundleIdentifier</key><string>org.taprelay.picker-test</string>
+            <key>CFBundleName</key><string>Editor</string>
+            </dict></plist>"#,
+        )
+        .unwrap();
+        (app, "bundle:org.taprelay.picker-test")
+    } else {
+        let path = r"C:\Apps\Editor.exe";
+        (PathBuf::from(path), path)
+    }
+}
+
 #[test]
 fn browsing_an_executable_is_async_and_handles_cancel_invalid_and_selected_paths() {
-    let invalid_path = if cfg!(target_os = "macos") {
-        "/tmp/notes.txt"
-    } else {
-        r"C:\Apps\notes.txt"
-    };
-    let valid_path = if cfg!(target_os = "macos") {
-        "/Applications/Editor.app"
-    } else {
-        r"C:\Apps\Editor.exe"
-    };
-
     let mut session = open();
+    let invalid_path = session.path().join("notes.txt");
+    let (valid_path, expected_identity) = picker_application(&session);
     session.settle();
     session.app.press("id:0-2").unwrap();
     session.settle();
@@ -290,10 +300,7 @@ fn browsing_an_executable_is_async_and_handles_cancel_invalid_and_selected_paths
     assert_eq!(apps_len, 0);
     assert!(err_empty);
 
-    session
-        .app
-        .on_open_dialog(vec![PathBuf::from(invalid_path)])
-        .unwrap();
+    session.app.on_open_dialog(vec![invalid_path]).unwrap();
     session.app.press("id:group-browse").unwrap();
     session.settle();
     let (apps_len, err_empty) = session.handle.read(|_, ui| {
@@ -305,13 +312,10 @@ fn browsing_an_executable_is_async_and_handles_cancel_invalid_and_selected_paths
     assert_eq!(apps_len, 0);
     assert!(!err_empty);
 
-    session
-        .app
-        .on_open_dialog(vec![PathBuf::from(valid_path)])
-        .unwrap();
+    session.app.on_open_dialog(vec![valid_path]).unwrap();
     session.app.press("id:group-browse").unwrap();
     session.settle();
-    let (apps_len, picked_path, choosing_running, err_empty) = session.handle.read(|_, ui| {
+    let (apps_len, picked_identity, choosing_running, err_empty) = session.handle.read(|_, ui| {
         (
             ui.groups.foreground_apps.len(),
             ui.groups
@@ -324,7 +328,7 @@ fn browsing_an_executable_is_async_and_handles_cancel_invalid_and_selected_paths
         )
     });
     assert_eq!(apps_len, 1);
-    assert_eq!(picked_path, valid_path);
+    assert_eq!(picked_identity, expected_identity);
     assert!(!choosing_running);
     assert!(err_empty);
     assert_eq!(session.app.screen().file_requests().len(), 3);
@@ -334,22 +338,14 @@ fn browsing_an_executable_is_async_and_handles_cancel_invalid_and_selected_paths
 
     let saved = Config::load(&session.path().join("config.json")).unwrap();
     let saved_group = saved.foreground_app_rules.groups.values().next().unwrap();
-    assert_eq!(saved_group.foreground_apps, [valid_path]);
+    assert_eq!(saved_group.foreground_apps, [expected_identity]);
 }
 
 #[test]
 fn a_late_file_picker_result_does_not_change_another_group_editor() {
-    let stale_path = if cfg!(target_os = "macos") {
-        "/Applications/OldEditor.app"
-    } else {
-        r"C:\Apps\OldEditor.exe"
-    };
-
     let mut session = open();
-    session
-        .app
-        .on_open_dialog(vec![PathBuf::from(stale_path)])
-        .unwrap();
+    let (stale_path, _) = picker_application(&session);
+    session.app.on_open_dialog(vec![stale_path]).unwrap();
     session.app.press("id:0-2").unwrap();
     session.settle();
     session.app.press("id:group-create").unwrap();
@@ -644,16 +640,7 @@ fn group_picker_distinguishes_same_files_and_keeps_keyboard_focus_on_toggle() {
 
 #[test]
 fn group_editor_reuses_loaded_app_icons_and_tracks_updates_and_eviction() {
-    let app_path = if cfg!(target_os = "macos") {
-        "/Applications/Editor.app"
-    } else {
-        r"C:\Apps\Editor.exe"
-    };
-    let other_path = if cfg!(target_os = "macos") {
-        "/Applications/Browser.app"
-    } else {
-        r"C:\Apps\Browser.exe"
-    };
+    let [app_path, other_path] = PICKER_APPS;
     let mut config = Config::default();
     config.foreground_app_rules.groups.insert(
         "work".into(),

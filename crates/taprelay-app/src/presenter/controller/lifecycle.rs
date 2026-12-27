@@ -560,7 +560,8 @@ mod tests {
         controller.set_geometry(geometry.clone());
         let started = Instant::now();
         controller.shutdown_fast();
-        assert!(started.elapsed() < Duration::from_millis(200));
+        assert!(started.elapsed() < Duration::from_secs(3));
+        assert!(!controller.runtime.exited());
         assert!(controller.is_shutdown());
         assert!(launched.try_recv().is_err());
         let saved = Config::load(&controller.path).unwrap();

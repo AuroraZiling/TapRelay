@@ -731,7 +731,8 @@ fn report_rate_combobox_syncs_existing_preferences_and_escape_keeps_selection() 
         .unwrap();
     assert_eq!(initial_combo.value.as_deref(), Some("500 Hz"));
 
-    session.app.press("id:report-rate").unwrap();
+    focus.tab_to(&mut session.app, "report-rate", 20);
+    session.app.press_key("enter").unwrap();
     assert_eq!(
         session
             .app

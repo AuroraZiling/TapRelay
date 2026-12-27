@@ -204,7 +204,6 @@ pub(super) fn open_with_config(
         .unwrap();
         controller.hidden = false;
         controller.startup_pending = false;
-        // The first macOS permission sample is not a grant that should restart Bluetooth.
         controller.passed = true;
         (controller, geometry)
     })

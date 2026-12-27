@@ -106,6 +106,7 @@ pub struct Controller {
     last_dropped_logs: usize,
     last_remembered_device: Option<Device>,
     last_running_apps_revision: std::cell::Cell<u64>,
+    last_input_permissions_ready: bool,
 }
 impl Controller {
     pub fn new(
@@ -120,6 +121,7 @@ impl Controller {
         let system_theme = desktop.system_dark();
         let system_language = desktop.system_locale_id();
         let last_running_apps_revision = std::cell::Cell::new(desktop.running_apps_revision());
+        let last_input_permissions_ready = desktop.permission_status().0.ready();
         let now = Instant::now();
         Ok(Self {
             updates: updates::Updates::new(now, &desktop),
@@ -172,6 +174,7 @@ impl Controller {
             last_dropped_logs: 0,
             last_remembered_device,
             last_running_apps_revision,
+            last_input_permissions_ready,
         })
     }
 

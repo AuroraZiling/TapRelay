@@ -91,12 +91,15 @@ impl Controller {
             ui.notification_permission = self.desktop.notification_permission();
             let ready = ui.input_permissions.ready();
             if ready
-                && !ui.input_permissions_ready
+                && !self.last_input_permissions_ready
                 && self.passed
                 && !self.runtime.state.input
                 && let Err(error) = self.runtime.resume()
             {
                 self.command_error(&error);
+            }
+            if !ready || self.passed {
+                self.last_input_permissions_ready = ready;
             }
             ui.input_permissions_ready = ready;
         }

@@ -235,3 +235,86 @@ fn recovery_keeps_a_window_opened_for_startup_failure_visible() {
     assert!(!controller.hidden);
     assert_eq!(ui.window_command, None);
 }
+
+#[test]
+fn initial_permission_sample_does_not_restart_bluetooth_unlike_a_later_grant() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use taprelay_core::{command::QueuedCommand, ports::BackendError};
+    use tokio::sync::oneshot;
+
+    struct CountingTransport(Arc<AtomicUsize>);
+    impl crate::platform::Transport for CountingTransport {
+        fn snapshot(&mut self) -> Option<Snapshot> {
+            None
+        }
+        fn refresh(&self) -> Result<()> {
+            Ok(())
+        }
+        fn restart(&self) -> Result<u64> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(0)
+        }
+        fn select(&self, _: String) -> Result<u64> {
+            Ok(0)
+        }
+        fn invalidate(&self) {}
+        fn send(&self, _: QueuedCommand) -> Result<oneshot::Receiver<Result<(), BackendError>>> {
+            let (tx, rx) = oneshot::channel();
+            let _ = tx.send(Ok(()));
+            Ok(rx)
+        }
+    }
+
+    let restarts = Arc::new(AtomicUsize::new(0));
+    let restarts_worker = restarts.clone();
+    let folder = tempfile::tempdir().unwrap();
+    let mut config = Config::default();
+    config.options.language = Language::from_name("en").unwrap();
+    config.options.notifications = false;
+    config.options.auto_listen = false;
+    config.wizard.dismissed = true;
+    let runtime = RuntimeHandle::spawn(
+        config,
+        move |config| {
+            let mut runtime = Runtime::new(config);
+            runtime.state = ready();
+            runtime.set_headless_transport(Box::new(CountingTransport(restarts_worker)));
+            runtime
+        },
+        Runtime::headless_tick,
+        64,
+    )
+    .unwrap();
+    let mut controller = Controller::new(
+        runtime,
+        folder.path().join("config.json"),
+        None,
+        Shell::headless(),
+        Default::default(),
+        None,
+    )
+    .unwrap();
+    controller.passed = true;
+
+    let mut ui = Presentation::default();
+    ui.capabilities.privacy_permissions = true;
+    controller.sync(&mut ui);
+    assert!(ui.input_permissions_ready);
+    assert!(!controller.runtime.busy());
+    assert_eq!(restarts.load(Ordering::SeqCst), 0);
+
+    controller.last_input_permissions_ready = false;
+    controller.sync(&mut ui);
+    assert!(controller.last_input_permissions_ready);
+    assert!(controller.runtime.busy());
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while controller.runtime.busy() {
+        controller.runtime.poll();
+        assert!(Instant::now() < deadline, "resume did not finish");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(restarts.load(Ordering::SeqCst), 1);
+}

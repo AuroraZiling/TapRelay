@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 
 use crate::{config::Config, presenter::controller::Shell};
 use nsh_core::{Checked, Command, NodeId};
@@ -635,7 +635,12 @@ fn group_picker_distinguishes_same_files_and_keeps_keyboard_focus_on_toggle() {
     }
     session.app.hover(&first).unwrap();
     let path = paths[0].trim_start_matches("mac-path:");
-    session.app.wait_for(&format!("text:{path}")).unwrap();
+    session
+        .app
+        .wait_until("full path tooltip", Duration::from_secs(2), |screen| {
+            screen.shows(path)
+        })
+        .unwrap();
 }
 
 #[test]

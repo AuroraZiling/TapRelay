@@ -89,6 +89,22 @@ impl fmt::Debug for UiCommand {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Editor {
+    Group,
+    Mapping,
+}
+
+impl Editor {
+    pub(super) fn visible(ui: &Presentation) -> Option<Self> {
+        match (ui.mode, ui.page) {
+            (2, 4) if ui.groups.editor_open => Some(Self::Group),
+            (2, 1) if ui.mapping.open && ui.mapping.editor => Some(Self::Mapping),
+            _ => None,
+        }
+    }
+}
+
 struct EditorFocus {
     trigger_id: String,
     editing: bool,
@@ -820,21 +836,6 @@ impl UiContext {
         };
         if cancel {
             self.dispatch(UiCommand::Binding(BindingCommand::CancelCapture));
-        }
-    }
-
-    pub(crate) fn handle_window_escape(&self, key: &str, down: bool) {
-        if !down || normalize_key_name(key) != "escape" {
-            return;
-        }
-        if self.recording.get_untracked() || self.active_dialog.get_untracked() != 0 {
-            return;
-        }
-        let ui = self.ui.get_untracked();
-        if ui.groups.editor_open && !ui.groups.saving {
-            self.dispatch(UiCommand::Group("cancel", String::new()));
-        } else if ui.mapping.editor && !ui.mapping.saving {
-            self.dispatch(UiCommand::Mapping("back", String::new()));
         }
     }
 

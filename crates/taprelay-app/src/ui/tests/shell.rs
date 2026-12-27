@@ -76,6 +76,34 @@ fn open_mapping_editor_with_dirty_name(name: &str, edited: &str) -> TestSession 
 }
 
 #[test]
+fn escape_only_closes_the_visible_editor_and_preserves_a_background_group_draft() {
+    let mut session = open();
+    session.settle();
+    session.app.press("id:0-2").unwrap();
+    session.settle();
+    session.app.press("id:group-create").unwrap();
+    session.app.clear("id:group-name").unwrap();
+    session.app.type_text("id:group-name", "Editors").unwrap();
+
+    session.app.press("id:nav-3").unwrap();
+    session.app.press_key("escape").unwrap();
+    assert!(session.handle.read(|_, ui| ui.groups.editor_open));
+
+    session.app.press("id:0-1").unwrap();
+    session.settle();
+    session.app.press("id:custom-mappings").unwrap();
+    session.app.press("id:mapping-create").unwrap();
+    session.app.press_key("escape").unwrap();
+    session.settle();
+    assert!(session.app.screen().matches("id:mapping-create").unwrap());
+    session.app.press("id:0-2").unwrap();
+    assert_eq!(
+        session.app.screen().input_text("id:group-name"),
+        Ok(Some("Editors"))
+    );
+}
+
+#[test]
 fn settings_menu_stops_output_capture_and_guards_the_mapping_draft() {
     let mut session = open_mapping_editor_with_dirty_name("Original", " Edited");
     session.app.press("id:mapping-record-output").unwrap();

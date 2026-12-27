@@ -169,6 +169,34 @@ fn manual_checks_work_when_auto_is_off_and_a_skipped_portable_release_can_be_req
 }
 
 #[test]
+fn group_draft_only_defers_update_dialog_while_its_editor_is_visible() {
+    let mut session = open_sized(900., 500.);
+    session.settle();
+    session.app.press("id:0-2").unwrap();
+    session.settle();
+    session.app.press("id:group-create").unwrap();
+    session.handle.update(false, |controller, ui| {
+        controller.offer_update_for_test(
+            ui,
+            Target::for_test("2.3.4", false),
+            Some(bilingual_notes()),
+            false,
+        );
+    });
+    session.settle();
+    assert_eq!(session.app.screen().matches("id:release-dialog"), Ok(false));
+
+    session.app.press("id:nav-3").unwrap();
+    session
+        .app
+        .wait_for("role:dialog >> id:update-later")
+        .unwrap();
+    session.app.press_key("escape").unwrap();
+    assert!(!session.handle.read(|_, ui| ui.update_dialog_open));
+    assert!(session.handle.read(|_, ui| ui.groups.editor_open));
+}
+
+#[test]
 fn installed_update_shows_notes_before_confirmation_and_progress_until_failure() {
     let mut session = open_sized(840., 620.);
     session

@@ -8,7 +8,7 @@ use taprelay_ui::{
 };
 
 use super::{
-    context::{UiCommand, UiContext},
+    context::{Editor, UiCommand, UiContext},
     dialogs, pages, toasts,
 };
 
@@ -29,20 +29,23 @@ pub fn render_shell(ctx: &UiContext) -> AnyElement {
     let viewport_width = ctx.viewport_width;
 
     let is_main_mode = computed(move || ui.with(|u| u.mode == 2));
-    let escape_active = computed({
+    let escape_editor = computed({
         let rec = ctx.recording;
         let dlg = ctx.active_dialog;
         move || {
-            !rec.get()
-                && dlg.get() == 0
-                && ui.with(|u| {
-                    (u.groups.editor_open && !u.groups.saving)
-                        || (u.mapping.editor && !u.mapping.saving)
+            if rec.get() || dlg.get() != 0 {
+                return None;
+            }
+            ui.with(|u| {
+                Editor::visible(u).filter(|editor| match editor {
+                    Editor::Group => !u.groups.saving,
+                    Editor::Mapping => !u.mapping.saving,
                 })
+            })
         }
     });
 
-    let escape_listener = when(escape_active, {
+    let escape_listener = when(move || escape_editor.get().is_some(), {
         let ctx = ctx.clone();
         move || {
             let ctx = ctx.clone();
@@ -52,7 +55,13 @@ pub fn render_shell(ctx: &UiContext) -> AnyElement {
                     when: nsh_core::keymap::When::Always,
                     ..KeyOptions::default()
                 },
-                move |_| ctx.handle_window_escape("escape", true),
+                move |_| match escape_editor.get_untracked() {
+                    Some(Editor::Group) => ctx.dispatch(UiCommand::Group("cancel", String::new())),
+                    Some(Editor::Mapping) => {
+                        ctx.dispatch(UiCommand::Mapping("back", String::new()))
+                    }
+                    None => {}
+                },
             );
             view().hidden()
         }

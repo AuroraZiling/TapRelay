@@ -5,7 +5,10 @@ use crate::presenter::{
 use nsh_core::prelude::*;
 use taprelay_ui::ModalCard;
 
-use super::{context::UiContext, pages};
+use super::{
+    context::{Editor, UiContext},
+    pages,
+};
 
 pub(crate) fn compute_active_dialog(ui: &Presentation, controller: &Controller) -> u8 {
     if ui.mapping.leave_open {
@@ -21,8 +24,7 @@ pub(crate) fn compute_active_dialog(ui: &Presentation, controller: &Controller) 
                 ui.update_status,
                 UpdateStatus::DownloadFailed | UpdateStatus::ApplyFailed
             ))
-        && !ui.mapping.editor
-        && !ui.groups.editor_open
+        && Editor::visible(ui).is_none()
         && !controller.recording()
     {
         3

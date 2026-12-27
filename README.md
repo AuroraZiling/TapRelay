@@ -98,10 +98,10 @@ cargo run --locked -p taprelay-app
 
 For full debug symbols, add `--profile debugging` to the run command.
 
-Build the release executable with the same flags as the release workflow:
+Build the Windows release executable with the same command as CI:
 
 ```powershell
-cargo rustc --release --locked -p taprelay-app -- -C target-feature=+crt-static
+cargo build --release --locked -p taprelay-app --bin taprelay
 ```
 
 The output is `target/release/taprelay.exe`.

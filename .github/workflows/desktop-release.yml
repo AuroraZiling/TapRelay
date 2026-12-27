@@ -72,9 +72,18 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: windows-release
-      - run: cargo rustc --release --locked -p taprelay-app --bin taprelay -- -C target-feature=+crt-static
+      - run: cargo build --release --locked -p taprelay-app --bin taprelay
         env:
           RUST_MIN_STACK: '268435456'
+      - name: Check that TapRelay links the Windows runtime statically
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'VC\Tools\MSVC\*\bin\Hostx64\x64\dumpbin.exe' | Select-Object -Last 1
+          $imports = & $dumpbin /nologo /dependents target/release/taprelay.exe
+          $crt = $imports -match '^\s*(?:vcruntime|msvcp|msvcr|concrt|ucrtbase|api-ms-win-crt-)\S*\.dll\s*$'
+          if ($crt) { throw "Unexpected Windows runtime dependencies: $($crt -join ', ')" }
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: '10.0.x'

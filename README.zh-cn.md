@@ -96,10 +96,10 @@ cargo run --locked -p taprelay-app
 
 需要完整调试信息时，在运行命令末尾加 `--profile debugging`。
 
-使用与发布流程相同的参数构建发布版本：
+使用与发布流程相同的命令构建 Windows 发布版：
 
 ```powershell
-cargo rustc --release --locked -p taprelay-app -- -C target-feature=+crt-static
+cargo build --release --locked -p taprelay-app --bin taprelay
 ```
 
 输出文件为 `target/release/taprelay.exe`。

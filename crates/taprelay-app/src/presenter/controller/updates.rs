@@ -1,4 +1,6 @@
-use super::{Controller, FeedbackKind, Presentation, Shell};
+#[cfg(windows)]
+use super::FeedbackKind;
+use super::{Controller, Presentation, Shell};
 use crate::{
     presenter::presentation::updates::{UpdateOffer, UpdateStatus},
     updates::{self, Check, Notes, PreparedUpdate, Target},

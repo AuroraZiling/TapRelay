@@ -103,7 +103,11 @@ impl Controller {
         let now = Instant::now();
         self.poll_pending_opens();
         if self.exit.is_none() && self.fatal.is_none() {
+            let was_committing = self.updates.committing();
             self.poll_updates(now);
+            if was_committing && !self.updates.committing() && self.hidden {
+                let _ = self.show_window(ui);
+            }
         }
         if self.fatal.is_none() || self.exit.is_some() {
             self.runtime.tick();
@@ -128,6 +132,9 @@ impl Controller {
             if let Err(error) = self.finish_exit(ui) {
                 if updating {
                     self.update_restart_failed(&error);
+                    if self.hidden {
+                        let _ = self.show_window(ui);
+                    }
                 } else {
                     self.command_error(&error);
                 }
@@ -334,7 +341,10 @@ impl Controller {
                 self.runtime.config.save(&self.path)?;
                 self.save_pending = false;
                 self.exit = None;
-                if !self.status.elevated && administrator::restart()? {
+                if !self.status.elevated
+                    && !self.updates.blocks_elevation()
+                    && administrator::restart()?
+                {
                     self.runtime.shutdown()?;
                     self.exit = Some(ExitIntent::Quit);
                 }

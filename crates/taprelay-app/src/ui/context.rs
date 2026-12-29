@@ -150,6 +150,7 @@ struct UiState {
     last_progress_message: String,
     last_input_count: Option<u64>,
     last_icon_revision: i32,
+    last_release_dialog_notes_visible: bool,
     icon_sources: HashMap<String, (std::sync::Arc<crate::platform::IconPixels>, ImageSrc)>,
     group_focus_request: i32,
     mapping_focus_request: i32,
@@ -250,6 +251,7 @@ impl UiContext {
                 last_progress_message: String::new(),
                 last_input_count: None,
                 last_icon_revision: initial_icon_revision,
+                last_release_dialog_notes_visible: false,
                 icon_sources: HashMap::new(),
                 group_focus_request: 0,
                 mapping_focus_request: 0,
@@ -308,12 +310,7 @@ impl UiContext {
             if resync {
                 state.controller.sync(&mut ui);
             }
-            let plan = Self::build_sync_plan(
-                &mut state,
-                ui,
-                self.active_dialog.get_untracked(),
-                &current_scopes,
-            );
+            let plan = Self::build_sync_plan(&mut state, ui, &current_scopes);
             (output, plan)
         };
         self.apply_sync(plan);
@@ -419,12 +416,7 @@ impl UiContext {
             }
 
             state.controller.tick(&mut ui);
-            Self::build_sync_plan(
-                &mut state,
-                ui,
-                self.active_dialog.get_untracked(),
-                &current_scopes,
-            )
+            Self::build_sync_plan(&mut state, ui, &current_scopes)
         };
         self.apply_sync(plan);
     }
@@ -600,12 +592,7 @@ impl UiContext {
             }
 
             state.controller.sync(&mut ui);
-            let mut plan = Self::build_sync_plan(
-                &mut state,
-                ui,
-                self.active_dialog.get_untracked(),
-                &current_scopes,
-            );
+            let mut plan = Self::build_sync_plan(&mut state, ui, &current_scopes);
             if plan.scope_assignments.is_none() && current_scopes != previous_scopes {
                 plan.scope_assignments = Some(current_scopes);
             }
@@ -884,18 +871,12 @@ impl UiContext {
     fn prepare_sync(&self, ui: Presentation) -> SyncPlan {
         let current_scopes = self.scope_assignments.get_untracked();
         let mut state = self.inner.borrow_mut();
-        Self::build_sync_plan(
-            &mut state,
-            ui,
-            self.active_dialog.get_untracked(),
-            &current_scopes,
-        )
+        Self::build_sync_plan(&mut state, ui, &current_scopes)
     }
 
     fn build_sync_plan(
         state: &mut UiState,
         mut ui: Presentation,
-        previous_dialog: u8,
         current_scopes: &BTreeMap<FunctionId, BTreeSet<String>>,
     ) -> SyncPlan {
         ui.overlay_background = taprelay_ui::overlay_background_rgb(ui.dark);
@@ -909,11 +890,13 @@ impl UiContext {
         };
 
         let next_dialog = dialogs::compute_active_dialog(&ui, &state.controller);
-        if next_dialog != previous_dialog && next_dialog == 3 && !ui.update_status.committing() {
+        let release_notes_visible = next_dialog == 3 && !ui.update_status.committing();
+        if release_notes_visible && !state.last_release_dialog_notes_visible {
             let _ = state
                 .controller
                 .action(&mut ui, Action::LoadUpdateNotes, "");
         }
+        state.last_release_dialog_notes_visible = release_notes_visible;
 
         let feedback_toast = state.controller.take_feedback();
         let progress_change = if state.last_progress_message != ui.progress_message {

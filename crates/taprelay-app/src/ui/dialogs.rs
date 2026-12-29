@@ -22,7 +22,9 @@ pub(crate) fn compute_active_dialog(ui: &Presentation, controller: &Controller) 
             || ui.update_status.committing()
             || matches!(
                 ui.update_status,
-                UpdateStatus::DownloadFailed | UpdateStatus::ApplyFailed
+                UpdateStatus::CheckFailed
+                    | UpdateStatus::DownloadFailed
+                    | UpdateStatus::ApplyFailed
             ))
         && Editor::visible(ui).is_none()
         && !controller.recording()

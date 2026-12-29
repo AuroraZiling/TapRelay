@@ -3,6 +3,7 @@
   "updates.check": "检查更新",
   "updates.auto_check": "自动检查更新",
   "updates.checking": "正在检查更新…",
+  "updates.preparing": "正在准备更新…",
   "updates.current": "TapRelay 已是最新版本。",
   "updates.available": "%{object} 可供更新。",
   "updates.unsupported": "请使用官方安装包安装 TapRelay，以接收更新。",

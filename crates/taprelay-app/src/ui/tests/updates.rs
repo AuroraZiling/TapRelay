@@ -435,6 +435,197 @@ fn confirmed_update_dialog_opens_and_retries_before_bluetooth_is_ready() {
     assert!(!session.handle.read(|_, ui| ui.update_dialog_open));
 }
 
+#[cfg(windows)]
+#[test]
+fn confirmed_update_handoff_opens_preparing_dialog_and_recovers_from_failure() {
+    use std::sync::mpsc;
+
+    use super::support::{TempConfigDir, open_controller_with};
+    use crate::{
+        config::{Geometry, Language, Theme},
+        presenter::controller::{Controller, Shell},
+        runtime::{Runtime, worker::RuntimeHandle},
+        updates::Check,
+    };
+
+    let (tx1, rx1) = mpsc::channel();
+    let folder = TempConfigDir::new();
+    let config_path = folder.path().join("config.json");
+    let mut config = Config::default();
+    config.options.language = Language::from_name("zh-CN").unwrap();
+    config.options.notifications = false;
+    config.options.theme = Theme::Light;
+    config.options.always_admin = true;
+    config.wizard.dismissed = true;
+
+    let mut session = open_controller_with(900., 620., folder, move || {
+        let runtime = RuntimeHandle::spawn(
+            config,
+            |config| {
+                let mut runtime = Runtime::new(config);
+                runtime.state.adapter = true;
+                runtime.state.peripheral = true;
+                runtime.state.service = true;
+                runtime.state.broadcasting = true;
+                runtime.headless_tick();
+                runtime
+            },
+            Runtime::headless_tick,
+            64,
+        )
+        .unwrap();
+        let mut controller = Controller::new(
+            runtime,
+            config_path,
+            None,
+            Shell::headless(),
+            Default::default(),
+            None,
+        )
+        .unwrap();
+        controller.hidden = false;
+        controller.startup_pending = false;
+        controller.enqueue_confirmed_update_check_for_test(rx1);
+        controller.resume_confirmed_update("v2.3.4");
+        (controller, Geometry::default())
+    });
+    session
+        .app
+        .set_environment("reduceMotion", |env| env.reduce_motion = true)
+        .unwrap();
+    session.app.run_for(Duration::ZERO).unwrap();
+
+    assert_eq!(session.app.screen().matches("id:release-dialog"), Ok(true));
+    assert_eq!(
+        session
+            .app
+            .screen()
+            .accessibility(Some("role:dialog"))
+            .unwrap()
+            .unwrap()
+            .label
+            .as_deref(),
+        Some("更新到 TapRelay v2.3.4")
+    );
+    let preparing = session
+        .app
+        .screen()
+        .accessibility(Some("id:update-preparing-label"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(preparing.role, Some(AccessibilityRole::Status));
+    assert_eq!(preparing.label.as_deref(), Some("正在准备更新…"));
+    assert_eq!(session.app.screen().matches("id:update-accept"), Ok(false));
+
+    session.handle.update(false, |controller, ui| {
+        controller.tick(ui);
+    });
+    session.app.run_for(Duration::ZERO).unwrap();
+    assert_eq!(session.handle.read(|_, ui| ui.mode), 2);
+    assert_eq!(session.app.screen().matches("id:release-dialog"), Ok(true));
+    assert_eq!(session.app.screen().matches("id:admin-alert"), Ok(false));
+
+    session.app.press_key("escape").unwrap();
+    assert!(session.handle.read(|_, ui| ui.update_dialog_open));
+
+    tx1.send(Err(anyhow::anyhow!("network timeout"))).unwrap();
+    session.handle.update(false, |controller, ui| {
+        controller.tick(ui);
+    });
+    session.app.run_for(Duration::ZERO).unwrap();
+
+    assert_eq!(
+        session.handle.read(|_, ui| ui.update_status),
+        UpdateStatus::CheckFailed
+    );
+    assert_eq!(session.app.screen().matches("id:release-dialog"), Ok(true));
+    assert_eq!(session.app.screen().matches("id:update-error"), Ok(true));
+    assert_eq!(session.app.screen().matches("id:admin-alert"), Ok(false));
+    assert!(
+        !session
+            .handle
+            .read(|controller, _| controller.update_notes_requested_for_test())
+    );
+    assert_eq!(
+        session
+            .app
+            .screen()
+            .accessibility(Some("id:update-accept"))
+            .unwrap()
+            .unwrap()
+            .label
+            .as_deref(),
+        Some("更新并重启")
+    );
+    assert_eq!(
+        session
+            .app
+            .screen()
+            .accessibility(Some("id:update-release-link"))
+            .unwrap()
+            .unwrap()
+            .role,
+        Some(AccessibilityRole::Link)
+    );
+
+    let (tx2, rx2) = mpsc::channel();
+    session.handle.update(false, move |controller, _| {
+        controller.enqueue_confirmed_update_check_for_test(rx2);
+    });
+    session
+        .app
+        .press("role:dialog >> id:update-accept")
+        .unwrap();
+    assert_eq!(
+        session.handle.read(|_, ui| ui.update_status),
+        UpdateStatus::Preparing
+    );
+    assert_eq!(
+        session.app.screen().matches("id:update-preparing-label"),
+        Ok(true)
+    );
+    assert_eq!(session.app.screen().matches("id:admin-alert"), Ok(false));
+
+    tx2.send(Ok(Check::Available(Target::for_test("2.3.4", false))))
+        .unwrap();
+    session.handle.update(false, |controller, ui| {
+        controller.tick(ui);
+    });
+    session.app.run_for(Duration::ZERO).unwrap();
+    assert!(matches!(
+        session.handle.read(|_, ui| ui.update_status),
+        UpdateStatus::Downloading(_)
+    ));
+    assert_eq!(
+        session.app.screen().matches("id:update-progress-label"),
+        Ok(true)
+    );
+    assert_eq!(session.app.screen().matches("id:admin-alert"), Ok(false));
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while session.handle.read(|_, ui| ui.update_status) != UpdateStatus::DownloadFailed {
+        assert!(Instant::now() < deadline);
+        session.handle.update(false, |controller, ui| {
+            controller.tick(ui);
+        });
+        session.app.run_for(Duration::ZERO).unwrap();
+        std::thread::yield_now();
+    }
+
+    assert_eq!(session.app.screen().matches("id:admin-alert"), Ok(false));
+    assert!(
+        session
+            .handle
+            .read(|controller, _| controller.update_notes_requested_for_test()),
+        "transitioning from confirmed download to failure should load release notes"
+    );
+
+    session.app.press("role:dialog >> id:update-later").unwrap();
+    session.app.run_for(Duration::ZERO).unwrap();
+    assert!(!session.handle.read(|_, ui| ui.update_dialog_open));
+    assert_eq!(session.app.screen().matches("id:admin-alert"), Ok(true));
+}
+
 #[test]
 fn portable_update_and_external_opens_propagate_async_failures_and_ignore_stale_results() {
     use std::{

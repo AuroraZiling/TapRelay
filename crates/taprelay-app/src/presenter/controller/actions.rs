@@ -32,6 +32,10 @@ impl Controller {
         if self.exit.is_some() && !matches!(name, Action::Show) {
             return Ok(());
         }
+        #[cfg(windows)]
+        if name == Action::Elevate && self.updates.blocks_elevation() {
+            return Ok(());
+        }
         if !matches!(
             name,
             Action::Show | Action::Resume | Action::LoadUpdateNotes

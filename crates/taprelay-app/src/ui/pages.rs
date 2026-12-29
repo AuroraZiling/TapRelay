@@ -78,7 +78,9 @@ pub(crate) fn needs_permission_alert(ctx: &UiContext) -> Memo<bool> {
     let ui = ctx.ui;
     computed(move || {
         ui.with(|u| {
-            (cfg!(windows) && !u.elevated)
+            (cfg!(windows)
+                && !u.elevated
+                && !u.update_status.blocks_elevation(u.update_dialog_open))
                 || (cfg!(target_os = "macos") && !u.input_permissions_ready)
         })
     })

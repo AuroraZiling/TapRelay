@@ -13,7 +13,7 @@ pub struct ModalCard {
     description: Option<Reactive<SharedString>>,
     accessibility_label: Option<Reactive<SharedString>>,
     role: AccessibilityRole,
-    width: Length,
+    width: Reactive<Length>,
     close_on_escape: Reactive<bool>,
     close_on_backdrop_press: Reactive<bool>,
     auto_focus: Reactive<bool>,
@@ -60,7 +60,7 @@ impl ModalCard {
             description: None,
             accessibility_label: None,
             role: AccessibilityRole::Dialog,
-            width: rems(30.0).into(),
+            width: Reactive::Static(rems(30.0).into()),
             close_on_escape: Reactive::Static(true),
             close_on_backdrop_press: Reactive::Static(false),
             auto_focus: Reactive::Static(true),
@@ -91,8 +91,8 @@ impl ModalCard {
         self
     }
 
-    pub fn width(mut self, width: impl Into<Length>) -> Self {
-        self.width = width.into();
+    pub fn width(mut self, width: impl IntoReactive<Length>) -> Self {
+        self.width = width.into_reactive();
         self
     }
 

@@ -37,7 +37,7 @@ impl Target {
     }
 
     pub fn release_url(&self) -> String {
-        format!("{RELEASES}/tag/{}", self.tag())
+        release_url_for_tag(&self.tag())
     }
 
     pub fn installed_package_bytes(&self) -> Option<u64> {
@@ -84,6 +84,10 @@ fn stable_version(input: &str) -> Result<Version> {
         "Expected a stable X.Y.Z version."
     );
     Ok(version)
+}
+
+pub fn release_url_for_tag(tag: &str) -> String {
+    format!("{RELEASES}/tag/{tag}")
 }
 
 pub fn is_stable_tag(input: &str) -> bool {

@@ -6,6 +6,8 @@ use crate::{
     updates::{self, Check, Notes, PreparedUpdate, Target},
 };
 use anyhow::{Result, anyhow};
+#[cfg(test)]
+use std::collections::VecDeque;
 use std::{
     sync::{
         Arc,
@@ -56,6 +58,8 @@ pub(super) struct Updates {
     intent: Intent,
     status: UpdateStatus,
     target: Option<Target>,
+    #[cfg(windows)]
+    confirmed_tag: Option<String>,
     offer_id: u64,
     dialog: bool,
     notes: Option<Arc<Notes>>,
@@ -71,6 +75,10 @@ pub(super) struct Updates {
 struct Offline {
     latest: Option<Target>,
     opened: Vec<String>,
+    #[cfg(all(test, windows))]
+    confirmed_checks: VecDeque<Receiver<Result<Check>>>,
+    #[cfg(test)]
+    downloads: VecDeque<Receiver<Result<PreparedUpdate>>>,
 }
 
 impl Updates {
@@ -81,6 +89,8 @@ impl Updates {
             intent: Intent::Automatic,
             status: UpdateStatus::Idle,
             target: None,
+            #[cfg(windows)]
+            confirmed_tag: None,
             offer_id: 0,
             dialog: false,
             notes: None,
@@ -90,6 +100,37 @@ impl Updates {
             progress: None,
             portable_opens: Vec::new(),
             offline: matches!(desktop, Shell::Headless { .. }).then(Offline::default),
+        }
+    }
+
+    pub(super) fn committing(&self) -> bool {
+        self.status.committing()
+    }
+
+    #[cfg(windows)]
+    pub(super) fn blocks_elevation(&self) -> bool {
+        self.status.blocks_elevation(self.dialog)
+    }
+
+    fn confirmed_tag(&self) -> Option<&str> {
+        #[cfg(windows)]
+        {
+            self.confirmed_tag.as_deref()
+        }
+        #[cfg(not(windows))]
+        {
+            None
+        }
+    }
+
+    fn take_confirmed_tag(&mut self) -> Option<String> {
+        #[cfg(windows)]
+        {
+            self.confirmed_tag.take()
+        }
+        #[cfg(not(windows))]
+        {
+            None
         }
     }
 
@@ -122,6 +163,10 @@ impl Updates {
         };
         self.status = UpdateStatus::Checking;
         self.target = None;
+        #[cfg(windows)]
+        {
+            self.confirmed_tag = None;
+        }
         self.notes = None;
         self.notes_task = None;
         self.requested_notes = false;
@@ -182,7 +227,8 @@ impl Updates {
         }
         self.offer_id = self.offer_id.wrapping_add(1);
         self.dialog = false;
-        Some(self.target.as_ref()?.tag())
+        let confirmed = self.take_confirmed_tag();
+        self.target.as_ref().map(Target::tag).or(confirmed)
     }
 
     fn open_url(&mut self, desktop: &Shell, url: String) -> crate::platform::desktop::OpenOutcome {
@@ -199,10 +245,15 @@ impl Updates {
         &mut self,
         desktop: &Shell,
     ) -> crate::platform::desktop::OpenOutcome {
-        if self.dialog
-            && let Some(target) = &self.target
-        {
-            return self.open_url(desktop, target.release_url());
+        if self.dialog {
+            let url = self
+                .target
+                .as_ref()
+                .map(Target::release_url)
+                .or_else(|| self.confirmed_tag().map(updates::release_url_for_tag));
+            if let Some(url) = url {
+                return self.open_url(desktop, url);
+            }
         }
         crate::platform::desktop::OpenOutcome::Completed(Ok(()))
     }
@@ -210,12 +261,25 @@ impl Updates {
     pub(super) fn present(&self, ui: &mut Presentation) {
         ui.update_status = self.status;
         ui.update_dialog_open = self.dialog;
-        ui.update_offer = self.target.as_ref().map(|target| UpdateOffer {
-            tag: target.tag(),
-            installed_package_bytes: target.installed_package_bytes(),
-            notes_loading: self.notes_task.is_some(),
-            notes: self.notes.clone(),
-        });
+        ui.update_offer = self
+            .target
+            .as_ref()
+            .map(|target| UpdateOffer {
+                tag: target.tag(),
+                portable: target.portable_url().is_some(),
+                installed_package_bytes: target.installed_package_bytes(),
+                notes_loading: self.notes_task.is_some(),
+                notes: self.notes.clone(),
+            })
+            .or_else(|| {
+                self.confirmed_tag().map(|tag| UpdateOffer {
+                    tag: tag.to_owned(),
+                    portable: false,
+                    installed_package_bytes: None,
+                    notes_loading: false,
+                    notes: None,
+                })
+            });
     }
 }
 
@@ -231,6 +295,10 @@ impl Controller {
             && !state.status.committing()
         {
             state.dialog = false;
+            #[cfg(windows)]
+            {
+                state.confirmed_tag = None;
+            }
         }
         state.discovery(
             now,
@@ -239,13 +307,24 @@ impl Controller {
         );
         #[cfg(windows)]
         if state.intent == Intent::Confirmed && state.check.is_none() {
-            state.intent = Intent::Automatic;
+            state.intent = Intent::Manual;
             if state.dialog
                 && let Some(target) = state.target.clone()
             {
+                state.confirmed_tag = None;
                 state.start_download(target);
-            } else if state.status == UpdateStatus::CheckFailed {
-                self.feedback(FeedbackKind::Error, self.tr("updates.check_failed"));
+            } else if state.status != UpdateStatus::CheckFailed {
+                state.dialog = false;
+                state.confirmed_tag = None;
+                match state.status {
+                    UpdateStatus::Current => {
+                        self.feedback(FeedbackKind::Info, self.tr("updates.current"));
+                    }
+                    UpdateStatus::Unsupported => {
+                        self.feedback(FeedbackKind::Error, self.tr("updates.unsupported"));
+                    }
+                    _ => {}
+                }
                 return;
             }
         }
@@ -306,11 +385,21 @@ impl Controller {
 
     pub(super) fn accept_update(&mut self) -> Result<()> {
         let state = &mut self.updates;
-        let Some(target) = state
-            .target
-            .clone()
-            .filter(|_| state.dialog && !state.status.committing())
-        else {
+        if !state.dialog || state.status.committing() {
+            return Ok(());
+        }
+        let Some(target) = state.target.clone() else {
+            #[cfg(windows)]
+            if let Some(tag) = state.confirmed_tag.clone() {
+                if self.status.elevated {
+                    state.status = UpdateStatus::Applying;
+                    if let Err(error) = self.begin_user_update(&tag) {
+                        self.update_restart_failed(&error);
+                    }
+                } else {
+                    self.resume_confirmed_update(&tag);
+                }
+            }
             return Ok(());
         };
         if let Some(url) = target.portable_url() {
@@ -368,10 +457,51 @@ impl Controller {
     pub fn resume_confirmed_update(&mut self, tag: &str) {
         let tag = tag.to_owned();
         let state = &mut self.updates;
-        state.check = Some(background(move || updates::check_confirmed(&tag)));
+        state.offer_id = state.offer_id.wrapping_add(1);
+        state.confirmed_tag = Some(tag.clone());
+        state.target = None;
+        state.dialog = true;
+        state.notes = None;
+        state.notes_task = None;
+        state.requested_notes = false;
         state.intent = Intent::Confirmed;
-        state.status = UpdateStatus::Checking;
+        state.status = UpdateStatus::Preparing;
         state.next_check = Instant::now() + INTERVAL;
+        if let Some(offline) = &mut state.offline {
+            #[cfg(test)]
+            if let Some(rx) = offline.confirmed_checks.pop_front() {
+                state.check = Some(rx);
+                return;
+            }
+            let (tx, rx) = mpsc::channel();
+            let result = offline
+                .latest
+                .clone()
+                .filter(|target| target.tag() == tag)
+                .map_or(Check::Current, Check::Available);
+            let _ = tx.send(Ok(result));
+            state.check = Some(rx);
+            return;
+        }
+        state.check = Some(background(move || updates::check_confirmed(&tag)));
+    }
+
+    #[cfg(all(test, windows))]
+    pub fn enqueue_confirmed_update_check_for_test(&mut self, check: Receiver<Result<Check>>) {
+        self.updates
+            .offline
+            .get_or_insert_with(Offline::default)
+            .confirmed_checks
+            .push_back(check);
+    }
+
+    #[cfg(test)]
+    pub fn enqueue_update_download_for_test(&mut self, download: Receiver<Result<PreparedUpdate>>) {
+        self.updates
+            .offline
+            .get_or_insert_with(Offline::default)
+            .downloads
+            .push_back(download);
     }
 
     pub fn offer_update_for_test(
@@ -392,6 +522,11 @@ impl Controller {
     pub fn set_notes_loading_for_test(&mut self, loading: bool) {
         self.updates.notes_task = loading.then(|| mpsc::channel().1);
     }
+
+    #[cfg(test)]
+    pub fn update_notes_requested_for_test(&self) -> bool {
+        self.updates.requested_notes
+    }
 }
 
 impl Updates {
@@ -399,7 +534,13 @@ impl Updates {
         let (tx, rx) = mpsc::channel();
         self.progress = Some(rx);
         self.status = UpdateStatus::Downloading(0);
-        if self.offline.is_some() {
+        if let Some(offline) = &mut self.offline {
+            #[cfg(test)]
+            if let Some(download) = offline.downloads.pop_front() {
+                self.download = Some(download);
+                return;
+            }
+            let _ = offline;
             self.download = Some(background(|| Err(anyhow!("No test package supplied"))));
             return;
         }

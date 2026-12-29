@@ -75,6 +75,7 @@ pub fn release_dialog_modal(ctx: &UiContext) -> ModalCard {
     let ui = ctx.ui;
     let committing = computed(move || ui.with(|u| u.update_status.committing()));
     let not_committing = computed(move || !committing.get());
+    let is_preparing = computed(move || ui.with(|u| u.update_status == UpdateStatus::Preparing));
     let is_downloading =
         computed(move || ui.with(|u| matches!(u.update_status, UpdateStatus::Downloading(_))));
     let is_applying = computed(move || ui.with(|u| u.update_status == UpdateStatus::Applying));
@@ -82,7 +83,9 @@ pub fn release_dialog_modal(ctx: &UiContext) -> ModalCard {
         ui.with(|u| {
             matches!(
                 u.update_status,
-                UpdateStatus::ApplyFailed | UpdateStatus::DownloadFailed
+                UpdateStatus::CheckFailed
+                    | UpdateStatus::ApplyFailed
+                    | UpdateStatus::DownloadFailed
             )
         })
     });
@@ -98,6 +101,8 @@ pub fn release_dialog_modal(ctx: &UiContext) -> ModalCard {
         })
     });
     let has_installed_bytes = computed(move || installed_bytes.get().is_some());
+    let is_portable =
+        computed(move || ui.with(|u| u.update_offer.as_ref().is_some_and(|o| o.portable)));
 
     let dialog_title = computed({
         let ctx = ctx.clone();
@@ -140,6 +145,15 @@ pub fn release_dialog_modal(ctx: &UiContext) -> ModalCard {
                 .text_color(adaptive_color(|p| p.muted_foreground))
             }))
             .child(render_release_notes(&ctx_notes))
+    });
+
+    let preparing_content = when(is_preparing, move || {
+        text(move || status_text.get())
+            .test_id("update-preparing-label")
+            .role(AccessibilityRole::Status)
+            .label(move || status_text.get())
+            .text_size(BODY_SMALL)
+            .text_color(adaptive_color(|p| p.foreground))
     });
 
     let ctx_prog_lbl = ctx.clone();
@@ -252,18 +266,18 @@ pub fn release_dialog_modal(ctx: &UiContext) -> ModalCard {
                         Button::primary()
                             .test_id("update-accept")
                             .label(move || {
-                                let key = if has_installed_bytes.get() {
-                                    "updates.install"
-                                } else {
+                                let key = if is_portable.get() {
                                     "updates.portable"
+                                } else {
+                                    "updates.install"
                                 };
                                 SharedString::from(ctx_acc_lbl.tr(key))
                             })
                             .optional_accessibility_label(move || {
-                                let key = if has_installed_bytes.get() {
-                                    "updates.install"
-                                } else {
+                                let key = if is_portable.get() {
                                     "updates.portable"
+                                } else {
+                                    "updates.install"
                                 };
                                 Some(SharedString::from(ctx_acc_a11y.tr(key)))
                             })
@@ -275,16 +289,16 @@ pub fn release_dialog_modal(ctx: &UiContext) -> ModalCard {
             )
     });
 
-    let initial_width = if ui.with_untracked(|u| u.update_status.committing()) {
-        rems(28.0)
-    } else {
-        rems(35.0)
-    };
-
     let ctx_cancel = ctx.clone();
     ModalCard::new()
         .test_id("release-dialog")
-        .width(initial_width)
+        .width(move || {
+            if committing.get() {
+                Length::from(rems(28.0))
+            } else {
+                Length::from(rems(35.0))
+            }
+        })
         .title(move || dialog_title.get())
         .accessibility_label(move || dialog_title.get())
         .close_on_backdrop_press(false)
@@ -302,6 +316,7 @@ pub fn release_dialog_modal(ctx: &UiContext) -> ModalCard {
                 .w_full()
                 .gap(rems(0.5))
                 .child(pre_commit_content)
+                .child(preparing_content)
                 .child(downloading_content)
                 .child(applying_content)
                 .child(failed_content),
@@ -459,6 +474,7 @@ fn update_status_text(ctx: &UiContext) -> String {
     let key = match status {
         UpdateStatus::Idle => "updates.title",
         UpdateStatus::Checking => "updates.checking",
+        UpdateStatus::Preparing => "updates.preparing",
         UpdateStatus::Current => "updates.current",
         UpdateStatus::Available => "updates.available",
         UpdateStatus::CheckFailed => "updates.check_failed",

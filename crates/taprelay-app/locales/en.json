@@ -3,6 +3,7 @@
   "updates.check": "Check for updates",
   "updates.auto_check": "Automatically check for updates",
   "updates.checking": "Checking for updates…",
+  "updates.preparing": "Preparing update…",
   "updates.current": "TapRelay is up to date.",
   "updates.available": "%{object} is available.",
   "updates.unsupported": "Install TapRelay using its official installer to receive updates.",

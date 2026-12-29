@@ -386,7 +386,10 @@ fn render_windows_permissions(ctx: &UiContext) -> AnyElement {
                         ctx_restart_a11y.tr("permissions.restart"),
                     ))
                 })
-                .disabled(is_elevated)
+                .disabled(move || {
+                    is_elevated.get()
+                        || ui.with(|u| u.update_status.blocks_elevation(u.update_dialog_open))
+                })
                 .on_press(move || {
                     ctx_restart_cmd.dispatch(UiCommand::App(Action::Elevate, String::new()));
                 }),

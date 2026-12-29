@@ -8,6 +8,7 @@ pub enum UpdateStatus {
     Checking,
     Current,
     Available,
+    Preparing,
     Downloading(u8),
     Applying,
     CheckFailed,
@@ -18,13 +19,26 @@ pub enum UpdateStatus {
 
 impl UpdateStatus {
     pub fn committing(self) -> bool {
-        matches!(self, Self::Downloading(_) | Self::Applying)
+        matches!(
+            self,
+            Self::Preparing | Self::Downloading(_) | Self::Applying
+        )
+    }
+
+    pub fn blocks_elevation(self, dialog_open: bool) -> bool {
+        self.committing()
+            || (dialog_open
+                && matches!(
+                    self,
+                    Self::CheckFailed | Self::DownloadFailed | Self::ApplyFailed
+                ))
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpdateOffer {
     pub tag: String,
+    pub portable: bool,
     pub installed_package_bytes: Option<u64>,
     pub notes_loading: bool,
     pub notes: Option<Arc<Notes>>,

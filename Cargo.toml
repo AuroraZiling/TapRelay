@@ -35,6 +35,10 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+[profile.test.package.taprelay-app]
+debug = "line-tables-only"
+strip = "none"
+
 [profile.debugging]
 inherits = "dev"
 debug = "full"

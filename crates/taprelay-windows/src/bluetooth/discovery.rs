@@ -185,6 +185,7 @@ fn device_kind(info: &DeviceInformation) -> taprelay_core::state::DeviceKind {
         read("System.Devices.Aep.Bluetooth.Cod.Major"),
         read("System.Devices.Aep.Bluetooth.Cod.Minor"),
         read("System.Devices.Aep.Bluetooth.Le.Appearance.Category"),
+        read("System.Devices.Aep.Bluetooth.Le.Appearance.Subcategory"),
     )
 }
 
@@ -192,13 +193,19 @@ fn classify_device(
     major: Option<u16>,
     minor: Option<u16>,
     appearance: Option<u16>,
+    subcategory: Option<u16>,
 ) -> taprelay_core::state::DeviceKind {
     use taprelay_core::state::DeviceKind;
     use windows::Devices::Bluetooth::{
         BluetoothLEAppearanceCategories, BluetoothMajorClass, BluetoothMinorClass,
     };
     if major == Some(BluetoothMajorClass::Computer.0 as u16) {
-        return if minor == Some(BluetoothMinorClass::ComputerTablet.0 as u16) {
+        return if matches!(
+            minor,
+            Some(m)
+                if m == BluetoothMinorClass::ComputerPalmSize.0 as u16
+                    || m == BluetoothMinorClass::ComputerTablet.0 as u16
+        ) {
             DeviceKind::Tablet
         } else {
             DeviceKind::Computer
@@ -213,7 +220,11 @@ fn classify_device(
             return DeviceKind::Phone;
         }
         if BluetoothLEAppearanceCategories::Computer().ok() == Some(category) {
-            return DeviceKind::Computer;
+            return if matches!(subcategory, Some(5 | 7)) {
+                DeviceKind::Tablet
+            } else {
+                DeviceKind::Computer
+            };
         }
     }
     DeviceKind::Unknown
@@ -226,26 +237,49 @@ mod classification_tests {
     use taprelay_core::state::DeviceKind;
     #[test]
     fn system_classification_handles_missing_and_unknown_properties() {
-        assert_eq!(classify_device(None, None, None), DeviceKind::Unknown);
+        assert_eq!(classify_device(None, None, None, None), DeviceKind::Unknown);
         assert_eq!(
-            classify_device(Some(31), None, Some(65535)),
+            classify_device(Some(31), None, Some(65535), None),
             DeviceKind::Unknown
         );
-        assert_eq!(classify_device(Some(1), Some(7), None), DeviceKind::Tablet);
         assert_eq!(
-            classify_device(Some(1), Some(3), None),
+            classify_device(Some(1), Some(5), None, None),
+            DeviceKind::Tablet
+        );
+        assert_eq!(
+            classify_device(Some(1), Some(7), None, None),
+            DeviceKind::Tablet
+        );
+        assert_eq!(
+            classify_device(Some(1), Some(3), None, None),
             DeviceKind::Computer
         );
-        assert_eq!(classify_device(Some(2), None, None), DeviceKind::Phone);
         assert_eq!(
-            classify_device(
-                None,
-                None,
-                Some(
-                    windows::Devices::Bluetooth::BluetoothLEAppearanceCategories::Phone().unwrap()
-                )
-            ),
+            classify_device(Some(2), None, None, None),
             DeviceKind::Phone
+        );
+        let phone = windows::Devices::Bluetooth::BluetoothLEAppearanceCategories::Phone().unwrap();
+        let computer =
+            windows::Devices::Bluetooth::BluetoothLEAppearanceCategories::Computer().unwrap();
+        assert_eq!(
+            classify_device(None, None, Some(phone), None),
+            DeviceKind::Phone
+        );
+        assert_eq!(
+            classify_device(None, None, Some(computer), Some(5)),
+            DeviceKind::Tablet
+        );
+        assert_eq!(
+            classify_device(None, None, Some(computer), Some(7)),
+            DeviceKind::Tablet
+        );
+        assert_eq!(
+            classify_device(None, None, Some(computer), Some(3)),
+            DeviceKind::Computer
+        );
+        assert_eq!(
+            classify_device(None, None, Some(computer), None),
+            DeviceKind::Computer
         );
     }
 }

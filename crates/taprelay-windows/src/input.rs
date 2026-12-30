@@ -30,6 +30,8 @@ use windows::Win32::{
     UI::Input::KeyboardAndMouse::*,
     UI::WindowsAndMessaging::*,
 };
+#[cfg(test)]
+mod passthrough_tests;
 mod raw;
 thread_local! { static PASSTHROUGH: RefCell<Option<InputLink>> = const { RefCell::new(None) }; }
 thread_local! { static KEY_USAGES: RefCell<[Option<KeyUsage>; 256]> = const { RefCell::new([None; 256]) }; }
@@ -230,6 +232,13 @@ impl HookPolicy {
             self.cancel_mouse_active = false;
         }
 
+        PASSTHROUGH.with(|slot| {
+            if let Some(link) = slot.borrow().as_ref()
+                && (link.mapping_epoch() == 0 || !self.router.can_start_passthrough())
+            {
+                link.cancel_pending_capture();
+            }
+        });
         result
     }
 
@@ -473,15 +482,6 @@ impl InputHandle {
         let rules = rules.clone();
         self.request(
             Box::new(move |policy| {
-                PASSTHROUGH.with(|link| {
-                    if let Some(link) = link.borrow().as_ref()
-                        && link.capture_requested()
-                        && link.mapping_epoch() == 0
-                        && link.epoch() == 0
-                    {
-                        link.end();
-                    }
-                });
                 policy.configure(&configs, &mappings, &rules, listening, recording, revision)
             }),
             true,
@@ -988,7 +988,7 @@ fn toggle_passthrough() {
         return;
     };
     if link.capture_requested() {
-        link.end();
+        link.cancel_pending_capture();
         return;
     }
     if link.request_profile() {
@@ -1001,6 +1001,15 @@ fn start_passthrough() {
     let Some(link) = PASSTHROUGH.with(|link| link.borrow().clone()) else {
         return;
     };
+    let allowed = POLICY.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .is_some_and(|policy| policy.router.can_start_passthrough())
+    });
+    if !allowed {
+        link.cancel_pending_capture();
+        return;
+    }
     if !link.ready() {
         link.fail(
             "Passthrough requires keyboard and mouse HID subscriptions from the selected receiver",

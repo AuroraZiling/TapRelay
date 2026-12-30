@@ -1,8 +1,10 @@
-name: Dependency checks
+name: Workspace checks
 
 on:
   pull_request:
-    paths:
+    paths: &workspace-paths
+      - 'crates/**'
+      - 'resources/**'
       - '**/Cargo.toml'
       - 'Cargo.lock'
       - 'vendor/**'
@@ -10,12 +12,15 @@ on:
       - 'rust-toolchain.toml'
       - '.github/actions/**'
       - '.github/workflows/**'
+  push:
+    branches: [main]
+    paths: *workspace-paths
 
 permissions:
   contents: read
 
 concurrency:
-  group: dependency-check-${{ github.ref }}
+  group: workspace-check-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

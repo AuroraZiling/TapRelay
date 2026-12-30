@@ -29,7 +29,7 @@ cargo test --workspace --locked
 cargo build --workspace --locked
 ```
 
-[Dependency checks](.github/workflows/dependency-check.yml) run these commands on Windows x64 and both macOS architectures for pull requests that change dependencies, the toolchain or CI. They do not sign or publish packages.
+[Workspace checks](.github/workflows/dependency-check.yml) run these commands on Windows x64, macOS ARM64 and macOS Intel for pull requests and pushes to `main` that change source code, resources, dependencies, Cargo configuration, the Rust toolchain or CI. These checks do not sign or publish packages.
 
 GPUI Kit UI tests render production views in headless windows and exercise real control events. They do not start Bluetooth, install input hooks, or validate real hardware. No UI code generation environment variable is required.
 

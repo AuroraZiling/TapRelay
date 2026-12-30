@@ -423,8 +423,14 @@ impl InputLink {
 
     pub fn accepts(&self, packet: &Packet) -> bool {
         if packet.epoch != 0 && packet.epoch == self.mapping_epoch() {
+            // Capture may end after the supervisor re-arms mappings but before it
+            // drains this queue. Cleanup still belongs to the same mapping session.
             return packet.generation == self.generation()
-                && self.shared.mode.load(Ordering::Acquire) != 0;
+                && (self.shared.mode.load(Ordering::Acquire) != 0
+                    || matches!(
+                        packet.event,
+                        Event::ReleasePhysical | Event::Mapping { down: false, .. }
+                    ));
         }
         packet.epoch != 0 && packet.epoch == self.epoch() && packet.generation == self.generation()
     }
@@ -474,6 +480,34 @@ mod observation_tests {
         link.set_mapping_profile(false);
         link.set_mapping_profile(true);
         assert!(!link.accepts(&old));
+    }
+
+    #[test]
+    fn capture_exit_only_admits_cleanup_for_the_current_mapping_generation() {
+        let revision = Arc::new(AtomicU64::new(1));
+        let (link, input) = InputLink::channel(revision.clone());
+        link.set_mapping_profile(true);
+        link.set_ready(1);
+        assert!(link.begin());
+        let output = crate::mapping::MappingOutput::Keyboard {
+            usage: 4,
+            modifiers: 0,
+        };
+        assert!(link.submit_mapping(output, 1, true, Instant::now()));
+        assert!(link.submit_mapping(output, 1, false, Instant::now()));
+        link.end();
+        assert!(!link.accepts(&input.try_recv().unwrap()));
+        assert!(link.accepts(&input.try_recv().unwrap()));
+        let release = input.try_recv().unwrap();
+        assert!(link.accepts(&release));
+        revision.store(2, Ordering::Release);
+        assert!(!link.accepts(&release));
+        link.set_mapping_profile(false);
+        link.set_mapping_profile(true);
+        assert!(!link.accepts(&Packet {
+            generation: 2,
+            ..release
+        }));
     }
 
     #[test]

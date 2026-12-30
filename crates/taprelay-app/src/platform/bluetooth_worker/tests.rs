@@ -14,6 +14,7 @@ fn closed_watch_preserves_terminal_error_and_revokes_ready() {
         state,
         link,
         revision,
+        invalidation: Arc::new(AtomicU64::new(0)),
         stopping: Arc::new(AtomicBool::new(false)),
         worker: None,
         unconfirmed: None,
@@ -51,6 +52,7 @@ struct ScriptWorker {
 
 struct ScriptState {
     now: Instant,
+    on_clock_read: Option<Box<dyn FnOnce() + Send>>,
     wait: Duration,
     workers: Vec<ScriptWorker>,
     calls: Vec<Call>,
@@ -93,7 +95,11 @@ impl Execution for Script {
     }
 
     fn now(&self) -> Instant {
-        self.state.lock().unwrap().now
+        let mut state = self.state.lock().unwrap();
+        if let Some(callback) = state.on_clock_read.take() {
+            callback();
+        }
+        state.now
     }
 
     fn wait(&mut self, duration: Duration) {
@@ -158,6 +164,7 @@ impl Harness {
     fn build_with_target(fail_start: bool, remembered: Option<Target>) -> Self {
         let state = Arc::new(Mutex::new(ScriptState {
             now: Instant::now(),
+            on_clock_read: None,
             wait: Duration::ZERO,
             workers: vec![],
             calls: vec![],
@@ -266,6 +273,51 @@ impl Harness {
                 Instant::now(),
             ))
             .unwrap()
+    }
+
+    fn hold_seek(&self) -> QueuedCommand {
+        self.connected();
+        let generation = self.snapshot().generation;
+        let mut press = self
+            .handle
+            .send(QueuedCommand::press(
+                MediaCommand::FastForward,
+                "phone".into(),
+                generation,
+                Instant::now(),
+            ))
+            .unwrap();
+        self.step();
+        self.message(
+            self.current(),
+            Message::Reply {
+                id: self.media_id(),
+                result: Ok(()),
+            },
+        );
+        self.step();
+        assert!(press.try_recv().unwrap().is_ok());
+        QueuedCommand::release(
+            MediaCommand::FastForward,
+            "phone".into(),
+            generation,
+            Instant::now(),
+        )
+    }
+
+    fn assert_seek_reset(&self, generation: u64) {
+        assert!(!self.snapshot().ready);
+        assert!(self.snapshot().generation > generation);
+        let current = self.current();
+        assert!(
+            self.state.lock().unwrap().calls.iter().any(|call| {
+                matches!(call, Call::Send(id, Command::Invalidate) if *id == current)
+            })
+        );
+        self.status(3, "phone", false);
+        assert!(!self.snapshot().ready);
+        self.status(4, "phone", false);
+        assert!(self.snapshot().ready);
     }
 
     fn media_id(&self) -> u64 {
@@ -690,6 +742,41 @@ fn failed_mapping_session_rearms_with_a_fresh_token_without_replaying_input() {
 }
 
 #[test]
+fn capture_exit_between_rearm_and_queue_drain_releases_the_held_modifier() {
+    let h = Harness::new();
+    h.connected();
+    let link = h.handle.link.clone();
+    link.set_mapping_profile(true);
+    h.full();
+    h.arm();
+    let process = h.current();
+    let ctrl = Event::Key {
+        usage: taprelay_core::passthrough::KeyUsage::Keyboard(0xe0),
+        down: true,
+    };
+    assert!(link.submit(ctrl, Instant::now()));
+    h.step();
+    assert!(link.submit(ctrl, Instant::now()));
+    h.state.lock().unwrap().on_clock_read = Some(Box::new(move || link.end()));
+    h.step();
+    h.step();
+    assert_eq!(h.current(), process);
+    assert!(h.handle.link.ready());
+    let events: Vec<_> = h
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .filter_map(|call| match call {
+            Call::Send(id, Command::Input { event, .. }) if *id == process => Some(*event),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(events, [ctrl, Event::ReleasePhysical]);
+}
+
+#[test]
 fn only_matching_arm_authorizes_capture_and_losing_input_returns_to_media() {
     let h = Harness::new();
     h.connected();
@@ -1059,6 +1146,123 @@ fn pending_limit_and_worker_backpressure_give_requests_a_terminal_result() {
         matches!(rejected.try_recv().unwrap(), Err(BackendError::Unavailable(message)) if message.contains("queue full"))
     );
     assert!(!h.snapshot().ready);
+}
+
+#[test]
+fn full_control_queue_does_not_leave_a_seek_held() {
+    let h = Harness::new();
+    let release = h.hold_seek();
+    let generation = release.generation;
+    for _ in 0..16 {
+        h.handle.refresh().unwrap();
+    }
+    let mut receipt = h.handle.send(release).unwrap();
+    assert!(matches!(
+        receipt.try_recv().unwrap(),
+        Err(BackendError::Unavailable(_))
+    ));
+    h.step();
+    h.handle.invalidate();
+    h.step();
+    assert_eq!(h.snapshot().generation, generation + 1);
+    h.assert_seek_reset(generation);
+}
+
+#[test]
+fn a_rejected_restart_cannot_supersede_queued_release_cleanup() {
+    let h = Harness::new();
+    let release = h.hold_seek();
+    let generation = release.generation;
+    for _ in 0..16 {
+        h.handle.refresh().unwrap();
+    }
+    let mut receipt = h.handle.send(release).unwrap();
+    assert!(receipt.try_recv().unwrap().is_err());
+    assert!(h.handle.restart().is_err());
+    h.step();
+    h.assert_seek_reset(generation);
+}
+
+#[test]
+fn a_full_control_queue_does_not_reset_a_new_session_for_an_old_release() {
+    let h = Harness::new();
+    let release = h.hold_seek();
+    h.status(4, "phone", false);
+    let generation = h.snapshot().generation;
+    for _ in 0..16 {
+        h.handle.refresh().unwrap();
+    }
+    let mut receipt = h.handle.send(release).unwrap();
+    assert!(receipt.try_recv().unwrap().is_err());
+    h.step();
+    assert!(h.snapshot().ready);
+    assert_eq!(h.snapshot().generation, generation);
+}
+
+#[test]
+fn pending_limit_does_not_leave_a_seek_held() {
+    let h = Harness::new();
+    let release = h.hold_seek();
+    let generation = release.generation;
+    for _ in 0..32 {
+        drop(h.send());
+        h.step();
+    }
+    let mut receipt = h.handle.send(release).unwrap();
+    h.step();
+    assert!(h.advance(Duration::from_secs(2)));
+    assert!(receipt.try_recv().unwrap().is_err());
+    h.assert_seek_reset(generation);
+}
+
+#[test]
+fn rejected_and_unacknowledged_seek_releases_reset_the_current_session() {
+    for result in [
+        None,
+        Some(protocol::Error::Failed("queue full".into())),
+        Some(protocol::Error::Stale),
+    ] {
+        let h = Harness::new();
+        let release = h.hold_seek();
+        let generation = release.generation;
+        let mut receipt = h.handle.send(release).unwrap();
+        h.step();
+        if let Some(error) = result {
+            h.message(
+                h.current(),
+                Message::Reply {
+                    id: h.media_id(),
+                    result: Err(error),
+                },
+            );
+            h.step();
+        } else {
+            assert!(h.advance(Duration::from_secs(2)));
+        }
+        assert!(receipt.try_recv().unwrap().is_err());
+        h.assert_seek_reset(generation);
+    }
+}
+
+#[test]
+fn failed_seek_release_from_a_retired_generation_does_not_reset_its_successor() {
+    let h = Harness::new();
+    let mut receipt = h.handle.send(h.hold_seek()).unwrap();
+    h.step();
+    let id = h.media_id();
+    h.status(4, "phone", false);
+    let generation = h.snapshot().generation;
+    h.message(
+        h.current(),
+        Message::Reply {
+            id,
+            result: Err(protocol::Error::Stale),
+        },
+    );
+    h.step();
+    assert!(receipt.try_recv().unwrap().is_err());
+    assert!(h.snapshot().ready);
+    assert_eq!(h.snapshot().generation, generation);
 }
 
 #[test]

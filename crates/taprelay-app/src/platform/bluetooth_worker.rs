@@ -33,7 +33,6 @@ enum Control {
     Pair(String),
     Refresh,
     Restart,
-    Invalidate,
     Send(QueuedCommand, oneshot::Sender<Result<(), BackendError>>),
 }
 
@@ -42,6 +41,7 @@ pub struct Handle {
     state: watch::Receiver<Snapshot>,
     link: InputLink,
     revision: Arc<AtomicU64>,
+    invalidation: Arc<AtomicU64>,
     stopping: Arc<AtomicBool>,
     worker: Option<thread::JoinHandle<Result<(), Unstopped>>>,
     unconfirmed: Option<Box<dyn WorkerProcess>>,
@@ -52,6 +52,17 @@ struct Unstopped {
     error: anyhow::Error,
 }
 
+fn retire_generation(revision: &AtomicU64, generation: u64) -> bool {
+    revision
+        .compare_exchange(
+            generation,
+            generation + 1,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        )
+        .is_ok()
+}
+
 impl Handle {
     pub fn start(remembered: Option<Target>) -> Result<Self> {
         Self::start_with(remembered, process::Native)
@@ -59,6 +70,7 @@ impl Handle {
 
     fn start_with<E: Execution>(remembered: Option<Target>, execution: E) -> Result<Self> {
         let revision = Arc::new(AtomicU64::new(1));
+        let invalidation = Arc::new(AtomicU64::new(0));
         let (link, input) = InputLink::channel(revision.clone());
         let (commands, control) = mpsc::sync_channel(16);
         let (updates, state) = watch::channel(Snapshot::default());
@@ -71,6 +83,7 @@ impl Handle {
             updates: updates.clone(),
             link: link.clone(),
             revision: revision.clone(),
+            invalidation: invalidation.clone(),
             stopping: stopping.clone(),
             profile: Profile::MediaOnly,
             publish: true,
@@ -104,6 +117,7 @@ impl Handle {
             state,
             link,
             revision,
+            invalidation,
             stopping,
             worker: Some(worker),
             unconfirmed: None,
@@ -111,17 +125,43 @@ impl Handle {
     }
 
     fn request(&self, command: Control) -> Result<()> {
-        self.commands
-            .try_send(command)
-            .map_err(|_| anyhow::anyhow!("Bluetooth supervisor queue unavailable"))?;
+        if let Err(error) = self.commands.try_send(command) {
+            let message = "Bluetooth supervisor queue unavailable";
+            if let mpsc::TrySendError::Full(Control::Send(command, reply)) = error
+                && command.phase == CommandPhase::Release
+            {
+                self.invalidate_generation(command.generation);
+                let _ = reply.send(Err(BackendError::Unavailable(message.into())));
+                return Ok(());
+            }
+            anyhow::bail!(message);
+        }
         self.link.wake();
         Ok(())
+    }
+
+    fn invalidate_generation(&self, generation: u64) {
+        // Reserve invalidation outside the bounded queue. Reporting a rejected
+        // release via its receipt keeps runtime from invalidating a second time.
+        if retire_generation(&self.revision, generation) {
+            self.link.end();
+            self.schedule_invalidation(generation + 1);
+        }
+    }
+
+    fn schedule_invalidation(&self, generation: u64) {
+        self.invalidation.fetch_max(generation, Ordering::Release);
+        self.link.wake();
     }
 
     fn change(&self, command: Control) -> Result<u64> {
         self.link.end();
         let generation = self.revision.fetch_add(1, Ordering::AcqRel) + 1;
-        self.request(command)?;
+        if let Err(error) = self.request(command) {
+            // The previous session is retired even if its replacement cannot be queued.
+            self.schedule_invalidation(generation);
+            return Err(error);
+        }
         Ok(generation)
     }
 }
@@ -202,8 +242,9 @@ impl crate::platform::Transport for Handle {
         self.change(Control::Select(None))
     }
     fn invalidate(&self) {
-        if let Err(error) = self.change(Control::Invalidate) {
-            self.link.fail(error.to_string());
+        let state = self.state.borrow();
+        if state.ready || self.link.ready() || self.link.epoch() != 0 {
+            self.invalidate_generation(state.generation);
         }
     }
     fn send(&self, command: QueuedCommand) -> Result<oneshot::Receiver<Result<(), BackendError>>> {
@@ -232,6 +273,7 @@ impl Drop for Handle {
 
 struct Pending {
     generation: u64,
+    phase: CommandPhase,
     created: Instant,
     reply: oneshot::Sender<Result<(), BackendError>>,
 }
@@ -262,6 +304,7 @@ struct Supervisor<E: Execution> {
     updates: watch::Sender<Snapshot>,
     link: InputLink,
     revision: Arc<AtomicU64>,
+    invalidation: Arc<AtomicU64>,
     stopping: Arc<AtomicBool>,
     profile: Profile,
     publish: bool,
@@ -494,6 +537,10 @@ impl<E: Execution> Supervisor<E> {
     }
 
     fn step(&mut self) -> Result<()> {
+        let invalidation = self.invalidation.swap(0, Ordering::AcqRel);
+        if invalidation != 0 && invalidation == self.revision.load(Ordering::Acquire) {
+            self.invalidate_session()?;
+        }
         for _ in 0..16 {
             match self.control.try_recv() {
                 Ok(command) => self.control(command)?,
@@ -596,7 +643,7 @@ impl<E: Execution> Supervisor<E> {
             .collect();
         for id in expired {
             if let Some(pending) = self.pending.remove(&id) {
-                let _ = pending.reply.send(Err(BackendError::TimedOut));
+                self.complete_media(pending, Err(BackendError::TimedOut))?;
             }
         }
         Ok(())
@@ -608,6 +655,35 @@ impl<E: Execution> Supervisor<E> {
         } else {
             Profile::MediaOnly
         }
+    }
+
+    fn invalidate_session(&mut self) -> Result<()> {
+        self.link.end();
+        self.arm = None;
+        self.armed = false;
+        self.blocked_native = self.native_generation;
+        self.snapshot.ready = false;
+        self.worker()?.send(Command::Invalidate)?;
+        self.publish_snapshot();
+        Ok(())
+    }
+
+    fn complete_media(&mut self, pending: Pending, result: Result<(), BackendError>) -> Result<()> {
+        let reset = pending.phase == CommandPhase::Release && result.is_err();
+        let current = if reset {
+            retire_generation(&self.revision, pending.generation)
+        } else {
+            pending.generation == self.revision.load(Ordering::Acquire)
+        };
+        if !current {
+            let _ = pending.reply.send(Err(BackendError::Stale));
+            return Ok(());
+        }
+        let _ = pending.reply.send(result);
+        if reset {
+            self.invalidate_session()?;
+        }
+        Ok(())
     }
 
     fn control(&mut self, command: Control) -> Result<()> {
@@ -644,22 +720,23 @@ impl<E: Execution> Supervisor<E> {
                     self.pairing = Some((target, self.execution.now()));
                 }
             }
-            Control::Invalidate => {
-                self.link.end();
-                self.blocked_native = self.native_generation;
-                self.snapshot.ready = false;
-                self.worker()?.send(Command::Invalidate)?;
-                self.publish_snapshot();
-            }
             Control::Send(command, reply) => {
                 if command.generation != self.revision.load(Ordering::Acquire)
                     || !self.snapshot.ready
                     || self.switching_since.is_some()
                     || self.selected.as_deref() != Some(&command.target)
-                    || self.pending.len() >= 32
                 {
                     let _ = reply.send(Err(BackendError::Stale));
                     return Ok(());
+                }
+                let pending = Pending {
+                    generation: command.generation,
+                    phase: command.phase,
+                    created: self.execution.now(),
+                    reply,
+                };
+                if self.pending.len() >= 32 {
+                    return self.complete_media(pending, Err(BackendError::Stale));
                 }
                 self.next_id = self.next_id.wrapping_add(1);
                 let sent = self.worker()?.send(Command::Media {
@@ -676,17 +753,12 @@ impl<E: Execution> Supervisor<E> {
                     down: command.phase == CommandPhase::Press,
                 });
                 if let Err(error) = sent {
-                    let _ = reply.send(Err(BackendError::Unavailable(error.to_string())));
+                    let _ = pending
+                        .reply
+                        .send(Err(BackendError::Unavailable(error.to_string())));
                     return Err(error);
                 }
-                self.pending.insert(
-                    self.next_id,
-                    Pending {
-                        generation: command.generation,
-                        created: self.execution.now(),
-                        reply,
-                    },
-                );
+                self.pending.insert(self.next_id, pending);
             }
         }
         Ok(())
@@ -812,12 +884,7 @@ impl<E: Execution> Supervisor<E> {
             }
             Message::Reply { id, result } => {
                 if let Some(pending) = self.pending.remove(&id) {
-                    let result = if pending.generation == self.revision.load(Ordering::Acquire) {
-                        result.map_err(Into::into)
-                    } else {
-                        Err(BackendError::Stale)
-                    };
-                    let _ = pending.reply.send(result);
+                    self.complete_media(pending, result.map_err(Into::into))?;
                 }
             }
             Message::Failure(error) => self.link.fail(error),

@@ -33,7 +33,7 @@
 
 ## 🖥️ Requirements
 
-- Windows x64, or a Mac running macOS 14 or later.
+- Windows x64, or an Apple Silicon Mac running macOS 14 or later.
 - A Bluetooth adapter and driver that support Bluetooth Low Energy (BLE) peripheral mode.
 - A receiver that accepts media controls over BLE HID.
 - For custom mappings and passthrough, the receiver must also support the corresponding Bluetooth HID keyboard or mouse input.
@@ -52,9 +52,7 @@
 
 The macOS port is [still in progress](docs/migration-progress.md).
 
-1. Download the macOS installer (`.pkg`) from [Releases](https://github.com/AuroraZiling/TapRelay/releases) and choose:
-  - `arm64` for Apple Silicon (M-series) chips
-  - `x64` for Intel
+1. Download `TapRelay_<version>_macOS_arm64.pkg` from [Releases](https://github.com/AuroraZiling/TapRelay/releases) (Apple Silicon Macs only).
 2. Open the installer and choose Applications for all users or just for yourself.
 3. Open TapRelay and follow the prompts to allow Bluetooth, Accessibility and Input Monitoring.
 4. In the receiver’s Bluetooth settings, pair and connect to the Mac, then choose **Use device** in the setup wizard.

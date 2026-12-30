@@ -18,7 +18,7 @@ while (($#)); do
             target=$2
             shift
             ;;
-        *) echo "Usage: $0 [--target aarch64-apple-darwin|x86_64-apple-darwin] [--debug] [--skip-build] [--release --notarize]" >&2; exit 2 ;;
+        *) echo "Usage: $0 [--target aarch64-apple-darwin] [--debug] [--skip-build] [--release --notarize]" >&2; exit 2 ;;
     esac
     shift
 done
@@ -29,13 +29,11 @@ if [[ -n $target ]]; then
 else
     case $(uname -m) in
         arm64) target=aarch64-apple-darwin ;;
-        x86_64) target=x86_64-apple-darwin ;;
         *) echo "Unsupported macOS host architecture" >&2; exit 1 ;;
     esac
 fi
 case $target in
     aarch64-apple-darwin) asset_arch=arm64; binary_arch=arm64 ;;
-    x86_64-apple-darwin) asset_arch=x64; binary_arch=x86_64 ;;
     *) echo "Unsupported macOS target: $target" >&2; exit 2 ;;
 esac
 # Keep the binary and bundle aligned with the Native Shell baseline.

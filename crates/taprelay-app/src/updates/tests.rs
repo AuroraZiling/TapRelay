@@ -45,23 +45,22 @@ fn stable_feeds_use_semantic_order_and_exact_platform_assets() {
             Check::Current
         ));
     }
-    for channel in ["osx-arm64", "osx-x64"] {
-        assert!(select_target(&body, channel, Delivery::Installed, "1.0.0", None).is_err());
-        let mut data = feed();
-        data["Assets"][0]["FileName"] = format!("TapRelay-1.10.0-{channel}-full.nupkg").into();
-        let target = available(
-            select_target(
-                &data.to_string(),
-                channel,
-                Delivery::Installed,
-                "1.0.0",
-                None,
-            )
-            .unwrap(),
-        );
-        assert!(target.portable_url().is_none());
-        assert_eq!(target.installed_package_bytes(), Some(3));
-    }
+    let channel = "osx-arm64";
+    assert!(select_target(&body, channel, Delivery::Installed, "1.0.0", None).is_err());
+    let mut data = feed();
+    data["Assets"][0]["FileName"] = format!("TapRelay-1.10.0-{channel}-full.nupkg").into();
+    let target = available(
+        select_target(
+            &data.to_string(),
+            channel,
+            Delivery::Installed,
+            "1.0.0",
+            None,
+        )
+        .unwrap(),
+    );
+    assert!(target.portable_url().is_none());
+    assert_eq!(target.installed_package_bytes(), Some(3));
     assert!(select_target(&body, "win", Delivery::Installed, "1.0.0", Some("v1.0.1")).is_err());
 }
 
@@ -257,17 +256,15 @@ fn changelog_retains_both_languages_and_falls_back_on_invalid_responses() {
 
 #[test]
 fn macos_updates_use_the_installed_channel_for_both_feed_and_package() {
-    for channel in ["osx-arm64", "osx-x64"] {
-        let mut data = feed();
-        let package = format!("TapRelay-1.10.0-{channel}-full.nupkg");
-        data["Assets"][0]["FileName"] = package.clone().into();
-        let (base, requests) = server(vec![data.to_string().into_bytes()]);
-        let target =
-            available(check_feed(&base, channel, Delivery::Installed, "0.5.0", None).unwrap());
-        assert_eq!(
-            requests.try_recv().unwrap(),
-            format!("/latest/download/releases.{channel}.json")
-        );
-        assert_eq!(target.asset.FileName, package);
-    }
+    let channel = "osx-arm64";
+    let mut data = feed();
+    let package = format!("TapRelay-1.10.0-{channel}-full.nupkg");
+    data["Assets"][0]["FileName"] = package.clone().into();
+    let (base, requests) = server(vec![data.to_string().into_bytes()]);
+    let target = available(check_feed(&base, channel, Delivery::Installed, "0.5.0", None).unwrap());
+    assert_eq!(
+        requests.try_recv().unwrap(),
+        format!("/latest/download/releases.{channel}.json")
+    );
+    assert_eq!(target.asset.FileName, package);
 }

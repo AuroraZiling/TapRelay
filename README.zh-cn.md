@@ -33,7 +33,7 @@
 
 ## 🖥️ 运行条件
 
-- Windows x64 或运行 macOS 14 及以上版本的 Mac。
+- Windows x64，或运行 macOS 14 及以上版本的 Apple Silicon Mac。
 - 支持低功耗蓝牙（BLE）外围设备模式的蓝牙适配器及驱动。
 - 能通过 BLE HID 接收媒体控制指令的接收设备。
 - 对于自定义映射和透传，需要接收端支持相应的蓝牙 HID 键盘或鼠标输入。
@@ -52,9 +52,7 @@
 
 macOS 版本[仍在迁移中](docs/migration-progress.zh-cn.md)。
 
-1. 从 [Releases](https://github.com/AuroraZiling/TapRelay/releases) 下载与你的芯片匹配的 macOS 安装包（`.pkg`）：
-  - Apple Silicon (M系列) 芯片选 `arm64`
-  - Intel 选 `x64`
+1. 从 [Releases](https://github.com/AuroraZiling/TapRelay/releases) 下载 `TapRelay_<version>_macOS_arm64.pkg`（仅支持 Apple Silicon 芯片）。
 2. 打开安装包，将 TapRelay 安装到所有用户或自己的“应用程序”目录。
 3. 打开 TapRelay，按提示允许蓝牙、辅助功能和输入监控权限。
 4. 在接收设备的蓝牙设置中与 Mac 配对并连接，再到配置向导中选择“使用此设备”。

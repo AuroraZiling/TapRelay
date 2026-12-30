@@ -8,7 +8,7 @@ tools="$PWD/artifacts/vpk"
 source_dir="$PWD/artifacts/velopack"
 case "$target" in
     x86_64-pc-windows-msvc) bins=(--features windows --bin setup --bin update) ;;
-    aarch64-apple-darwin|x86_64-apple-darwin) bins=(--bin update) ;;
+    aarch64-apple-darwin) bins=(--bin update) ;;
     *) echo "Unsupported release target: $target" >&2; exit 1 ;;
 esac
 

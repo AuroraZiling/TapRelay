@@ -11,10 +11,10 @@ function releaseAssets(directory, version) {
         return data;
     }
     const prefix = `TapRelay_${version}_`;
-    for (const suffix of ['Windows_x64_Setup.exe', 'Windows_x64.zip', 'macOS_arm64.pkg', 'macOS_x64.pkg']) {
+    for (const suffix of ['Windows_x64_Setup.exe', 'Windows_x64.zip', 'macOS_arm64.pkg']) {
         read(prefix + suffix);
     }
-    for (const channel of ['win', 'osx-arm64', 'osx-x64']) {
+    for (const channel of ['win', 'osx-arm64']) {
         const feed = `releases.${channel}.json`;
         const { Assets: entries } = JSON.parse(read(feed));
         const full = Array.isArray(entries) && entries.length === 1 ? entries[0] : undefined;

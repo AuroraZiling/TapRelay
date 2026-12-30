@@ -1,5 +1,5 @@
 use crate::presenter::action::Action;
-use nsh_core::{AuxClickButton, AuxClickEvent, prelude::*};
+use nsh_core::{AuxClickButton, AuxClickEvent, platform::Os, prelude::*};
 use taprelay_ui::{
     Button, IconName, Palette, RADIUS_MD_PT, SegmentOption, SegmentedControl, TooltipGroup,
     adaptive_color, app_icon, icon, shell_nav_active_bg, shell_nav_hover_bg, shell_surface,
@@ -354,20 +354,8 @@ fn make_collapse_button(ctx: &UiContext) -> Button {
         .on_press(move || ctx_press.dispatch(UiCommand::ToggleSidebar))
 }
 
-fn render_navigation(ctx: &UiContext) -> AnyElement {
-    let nav_ref = element_ref();
-    ctx.register_element("navigation", nav_ref);
-
-    let collapsed = ctx.sidebar_collapsed;
-    let ui = ctx.ui;
-    let active_page = computed(move || ui.with(|u| u.page));
-    let locale = computed(move || ui.with(|u| u.locale.clone()));
-
-    let nav_state = computed(move || (locale.get(), collapsed.get()));
-    let tips = TooltipGroup::column();
-
-    #[cfg(windows)]
-    let sidebar_header = view()
+fn render_windows_sidebar_header(ctx: &UiContext) -> AnyElement {
+    view()
         .w_full()
         .h(rems(CHROME_SIZE_REMS))
         .flex_shrink(0.0)
@@ -380,52 +368,64 @@ fn render_navigation(ctx: &UiContext) -> AnyElement {
                 .flex_shrink(0.0)
                 .window_drag(false)
                 .child(make_collapse_button(ctx)),
-        );
+        )
+        .into_element()
+}
 
-    #[cfg(not(windows))]
-    let sidebar_header = {
-        let ctx_header = ctx.clone();
-        dynamic(move || {
-            let (_loc, is_collapsed) = nav_state.get();
-            let ctx_btn = ctx_header.clone();
-            untracked(move || {
-                if is_collapsed {
-                    let collapse_btn = make_collapse_button(&ctx_btn);
-                    view()
-                        .w_full()
-                        .flex_shrink(0.0)
-                        .child(
-                            view()
-                                .w_full()
-                                .h(rems(CHROME_SIZE_REMS))
-                                .flex_shrink(0.0)
-                                .window_drag(true),
-                        )
-                        .child(
-                            view()
-                                .w_full()
-                                .px(rems(SIDEBAR_PADDING_REMS))
-                                .pt(rems(0.5))
-                                .child(collapse_btn),
-                        )
-                        .into_element()
-                } else {
-                    let collapse_btn = make_collapse_button(&ctx_btn);
-                    nsh_base::title_bar()
-                        .w_full()
-                        .h(rems(CHROME_SIZE_REMS))
-                        .px(rems(SIDEBAR_PADDING_REMS))
-                        .child(view().flex_1())
-                        .child(
-                            view()
-                                .flex_shrink(0.0)
-                                .window_drag(false)
-                                .child(collapse_btn),
-                        )
-                        .into_element()
-                }
-            })
-        })
+fn render_macos_sidebar_header(ctx: &UiContext) -> AnyElement {
+    let collapsed = ctx.sidebar_collapsed;
+    view()
+        .w_full()
+        .flex_shrink(0.0)
+        .window_drag(true)
+        .style_when(move || collapsed.get(), |s| s.flex_col())
+        .style_when(
+            move || !collapsed.get(),
+            |s| {
+                s.h(rems(CHROME_SIZE_REMS))
+                    .px(rems(SIDEBAR_PADDING_REMS))
+                    .flex_row()
+                    .items_center()
+            },
+        )
+        .child(
+            view()
+                .window_drag(true)
+                .style_when(
+                    move || collapsed.get(),
+                    |s| s.w_full().h(rems(CHROME_SIZE_REMS)).flex_shrink(0.0),
+                )
+                .style_when(move || !collapsed.get(), |s| s.flex_1().h_full()),
+        )
+        .child(
+            view()
+                .flex_shrink(0.0)
+                .window_drag(false)
+                .style_when(
+                    move || collapsed.get(),
+                    |s| s.w_full().px(rems(SIDEBAR_PADDING_REMS)).pt(rems(0.5)),
+                )
+                .child(make_collapse_button(ctx)),
+        )
+        .into_element()
+}
+
+fn render_navigation(ctx: &UiContext) -> AnyElement {
+    let nav_ref = element_ref();
+    ctx.register_element("navigation", nav_ref);
+
+    let collapsed = ctx.sidebar_collapsed;
+    let ui = ctx.ui;
+    let active_page = computed(move || ui.with(|u| u.page));
+    let locale = computed(move || ui.with(|u| u.locale.clone()));
+
+    let nav_state = computed(move || (locale.get(), collapsed.get()));
+    let tips = TooltipGroup::column();
+
+    let sidebar_header = if os() == Os::Windows {
+        render_windows_sidebar_header(ctx)
+    } else {
+        render_macos_sidebar_header(ctx)
     };
 
     let make_item = {
@@ -463,6 +463,9 @@ fn render_navigation(ctx: &UiContext) -> AnyElement {
                         .selected(selected)
                         .toggled(move || Some(selected.get()))
                         .on_press(move || {
+                            if selected.get_untracked() {
+                                return;
+                            }
                             ctx_press.dispatch(UiCommand::App(Action::Navigate, page.to_string()))
                         })
                         .with_style(move |b| {

@@ -848,6 +848,13 @@ impl UiContext {
     }
 
     pub fn focus_element(&self, id: &str) {
+        if self.active_dialog.get_untracked() != 0 {
+            let mut state = self.inner.borrow_mut();
+            if state.pending_focus.as_deref() == Some(id) {
+                state.pending_focus = None;
+            }
+            return;
+        }
         let found = {
             let mut state = self.inner.borrow_mut();
             let el = state.elements.get(id).copied();
@@ -870,6 +877,12 @@ impl UiContext {
         after_answer(move || {
             let deferred = {
                 let mut state = this.inner.borrow_mut();
+                if this.active_dialog.get_untracked() != 0 {
+                    if state.pending_focus.as_deref() == Some(target.as_str()) {
+                        state.pending_focus = None;
+                    }
+                    return;
+                }
                 if state.pending_focus.as_deref() != Some(target.as_str()) {
                     return;
                 }

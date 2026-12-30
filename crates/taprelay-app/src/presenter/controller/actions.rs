@@ -15,6 +15,9 @@ impl Controller {
     }
 
     pub fn cancel_capture(&mut self) -> Result<()> {
+        if !self.runtime.capture_may_be_active() {
+            return Ok(());
+        }
         self.runtime
             .apply_binding_command(BindingCommand::CancelCapture)
     }
@@ -154,6 +157,19 @@ impl Controller {
             }
             Action::Navigate => {
                 let target = action::page(value)?.clamp(0, 4);
+                let needs_group_selection = target == 4
+                    && ui.groups.selected_id.is_empty()
+                    && !self.latest_group_rules().groups.is_empty();
+                if ui.mode == 2
+                    && ui.page == target
+                    && !ui.mapping.open
+                    && !ui.groups.confirming_delete
+                    && ui.groups.error.is_empty()
+                    && !needs_group_selection
+                    && !self.runtime.capture_may_be_active()
+                {
+                    return Ok(());
+                }
                 if ui.page == 4 && target != 4 {
                     let _ = self.flush_pending_rename(ui, false);
                 }

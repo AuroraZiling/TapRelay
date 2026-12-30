@@ -465,6 +465,13 @@ impl RuntimeHandle {
             )
         })
     }
+    pub fn capture_may_be_active(&self) -> bool {
+        self.capture().is_some()
+            || self
+                .pending
+                .values()
+                .any(|pending| pending.kind == Kind::Edit)
+    }
     pub fn toggling_function(&self, id: FunctionId) -> bool {
         self.pending
             .values()

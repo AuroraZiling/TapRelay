@@ -124,9 +124,43 @@ impl TestSession {
     }
 }
 
+fn default_os() -> Os {
+    if cfg!(target_os = "macos") {
+        Os::MacOs
+    } else if cfg!(windows) {
+        Os::Windows
+    } else {
+        Os::Linux
+    }
+}
+
+fn default_test_config() -> Config {
+    let mut config = Config::default();
+    config.options.language = Language::from_name("en").unwrap();
+    config.options.notifications = false;
+    config.wizard.dismissed = true;
+    config
+        .functions
+        .get_mut(&FunctionId::MediaPlayPause)
+        .unwrap()
+        .enabled = true;
+    config
+}
+
 pub(super) fn open() -> TestSession {
     let geometry = Geometry::default();
     open_sized(geometry.width, geometry.height)
+}
+
+pub(super) fn open_with_os(os: Os) -> TestSession {
+    let geometry = Geometry::default();
+    open_with_config_on_os(
+        geometry.width,
+        geometry.height,
+        default_test_config(),
+        None,
+        os,
+    )
 }
 
 pub(super) fn open_sized(width: f32, height: f32) -> TestSession {
@@ -138,23 +172,24 @@ pub(super) fn open_with_transport(
     height: f32,
     transport: Option<Box<dyn Transport + Send>>,
 ) -> TestSession {
-    let mut config = Config::default();
-    config.options.language = Language::from_name("en").unwrap();
-    config.options.notifications = false;
-    config.wizard.dismissed = true;
-    config
-        .functions
-        .get_mut(&FunctionId::MediaPlayPause)
-        .unwrap()
-        .enabled = true;
-    open_with_config(width, height, config, transport)
+    open_with_config(width, height, default_test_config(), transport)
 }
 
 pub(super) fn open_with_config(
     width: f32,
     height: f32,
+    config: Config,
+    transport: Option<Box<dyn Transport + Send>>,
+) -> TestSession {
+    open_with_config_on_os(width, height, config, transport, default_os())
+}
+
+fn open_with_config_on_os(
+    width: f32,
+    height: f32,
     mut config: Config,
     transport: Option<Box<dyn Transport + Send>>,
+    os: Os,
 ) -> TestSession {
     config.options.theme = Theme::Light;
     let folder = TempConfigDir::new();
@@ -164,7 +199,7 @@ pub(super) fn open_with_config(
         height,
         ..config.window
     };
-    open_controller_with(width, height, folder, move || {
+    open_controller_with_os(width, height, os, folder, move || {
         let runtime = RuntimeHandle::spawn(
             config,
             move |config| {
@@ -215,6 +250,16 @@ pub(super) fn open_controller_with(
     folder: TempConfigDir,
     make: impl FnOnce() -> (Controller, Geometry) + Send + 'static,
 ) -> TestSession {
+    open_controller_with_os(width, height, default_os(), folder, make)
+}
+
+fn open_controller_with_os(
+    width: f32,
+    height: f32,
+    os: Os,
+    folder: TempConfigDir,
+    make: impl FnOnce() -> (Controller, Geometry) + Send + 'static,
+) -> TestSession {
     let viewport = Size::new(
         px(width.max(Geometry::MIN_WIDTH)),
         px(height.max(Geometry::MIN_HEIGHT)),
@@ -228,13 +273,7 @@ pub(super) fn open_controller_with(
     let mut engine_config = EngineConfig::new(root);
     engine_config.viewport = viewport;
     engine_config.clock = Clock::manual(SystemTime::UNIX_EPOCH);
-    engine_config.environment.os = if cfg!(target_os = "macos") {
-        Os::MacOs
-    } else if cfg!(windows) {
-        Os::Windows
-    } else {
-        Os::Linux
-    };
+    engine_config.environment.os = os;
     engine_config.environment.idiom = Idiom::Desktop;
     engine_config.environment.file_requests = true;
     engine_config.environment.keyboard_cues = Some(true);

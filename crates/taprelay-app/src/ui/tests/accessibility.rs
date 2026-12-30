@@ -5,8 +5,11 @@ use std::{
 
 use crate::presenter::action::Action;
 use nsh_core::{AccessibilityRole, LiveRegion, NodeId};
+use nsh_engine::Os;
 
-use super::support::{FocusTracker, TestSession, attach_focus_tracker, focused_node, open};
+use super::support::{
+    FocusTracker, TestSession, attach_focus_tracker, focused_node, open, open_with_os,
+};
 use crate::ui::context::UiCommand;
 
 fn attach_observer(session: &mut TestSession) -> Arc<Mutex<FocusTracker>> {
@@ -65,104 +68,108 @@ fn assert_in_viewport(session: &TestSession, id: NodeId, width: f32, height: f32
 
 #[test]
 fn sidebar_destinations_are_named_and_keyboard_operable_in_both_states() {
-    for collapsed in [false, true] {
-        let mut session = open();
-        let tracker = attach_observer(&mut session);
-        session.handle.update(true, move |controller, _| {
-            controller.runtime.config.options.sidebar_collapsed = collapsed;
-        });
-        session.handle.with(move |ctx| {
-            ctx.sidebar_collapsed.set(collapsed);
-        });
-        session.app.settle();
-
-        let collapse_id = session
-            .app
-            .screen()
-            .press_target("id:collapse")
-            .unwrap()
-            .expect("collapse button must exist");
-        session.app.press_key("tab").unwrap();
-        assert_eq!(focused_node(&session, &tracker), Some(collapse_id));
-
-        let collapse_a11y = session
-            .app
-            .screen()
-            .accessibility(Some("id:collapse"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(collapse_a11y.role, Some(AccessibilityRole::Button));
-        assert!(!collapse_a11y.name.is_empty());
-
-        session.app.press_key("space").unwrap();
-        session.settle();
-        assert_eq!(
-            session.handle.read(|controller, _| controller
-                .runtime
-                .config
-                .options
-                .sidebar_collapsed),
-            !collapsed
-        );
-        session.app.press_key("enter").unwrap();
-        session.settle();
-        assert_eq!(
-            session.handle.read(|controller, _| controller
-                .runtime
-                .config
-                .options
-                .sidebar_collapsed),
-            collapsed
-        );
-
-        for (selector, page) in [
-            ("id:0-0", 0i32),
-            ("id:0-1", 1),
-            ("id:0-2", 4),
-            ("id:0-3", 2),
-        ] {
-            session.app.press_key("tab").unwrap();
-            let target_id = session
-                .app
-                .screen()
-                .press_target(selector)
-                .unwrap()
-                .unwrap();
-            assert_eq!(focused_node(&session, &tracker), Some(target_id));
-            let node_a11y = session
-                .app
-                .screen()
-                .accessibility(Some(selector))
-                .unwrap()
-                .unwrap();
-            assert_eq!(node_a11y.role, Some(AccessibilityRole::Button));
-            assert!(!node_a11y.name.is_empty());
-
-            session.app.press_key("enter").unwrap();
+    for os in [Os::Windows, Os::MacOs] {
+        for collapsed in [false, true] {
+            let mut session = open_with_os(os);
+            let tracker = attach_observer(&mut session);
+            session.handle.update(true, move |controller, _| {
+                controller.runtime.config.options.sidebar_collapsed = collapsed;
+            });
+            session.handle.with(move |ctx| {
+                ctx.sidebar_collapsed.set(collapsed);
+            });
             session.app.settle();
-            assert_eq!(session.handle.read(|_, ui| ui.page), page);
+
+            let collapse_id = session
+                .app
+                .screen()
+                .press_target("id:collapse")
+                .unwrap()
+                .expect("collapse button must exist");
+            session.app.press_key("tab").unwrap();
+            assert_eq!(focused_node(&session, &tracker), Some(collapse_id));
+
+            let collapse_a11y = session
+                .app
+                .screen()
+                .accessibility(Some("id:collapse"))
+                .unwrap()
+                .unwrap();
+            assert_eq!(collapse_a11y.role, Some(AccessibilityRole::Button));
+            assert!(!collapse_a11y.name.is_empty());
+
+            session.app.press_key("space").unwrap();
+            session.settle();
+            assert_eq!(
+                session.handle.read(|controller, _| controller
+                    .runtime
+                    .config
+                    .options
+                    .sidebar_collapsed),
+                !collapsed
+            );
+            assert_eq!(focused_node(&session, &tracker), Some(collapse_id));
+            session.app.press_key("enter").unwrap();
+            session.settle();
+            assert_eq!(
+                session.handle.read(|controller, _| controller
+                    .runtime
+                    .config
+                    .options
+                    .sidebar_collapsed),
+                collapsed
+            );
+            assert_eq!(focused_node(&session, &tracker), Some(collapse_id));
+
+            for (selector, page) in [
+                ("id:0-0", 0i32),
+                ("id:0-1", 1),
+                ("id:0-2", 4),
+                ("id:0-3", 2),
+            ] {
+                session.app.press_key("tab").unwrap();
+                let target_id = session
+                    .app
+                    .screen()
+                    .press_target(selector)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(focused_node(&session, &tracker), Some(target_id));
+                let node_a11y = session
+                    .app
+                    .screen()
+                    .accessibility(Some(selector))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(node_a11y.role, Some(AccessibilityRole::Button));
+                assert!(!node_a11y.name.is_empty());
+
+                session.app.press_key("enter").unwrap();
+                session.app.settle();
+                assert_eq!(session.handle.read(|_, ui| ui.page), page);
+            }
+
+            session.app.press_key("tab").unwrap();
+            let settings_id = session
+                .app
+                .screen()
+                .press_target("id:nav-3")
+                .unwrap()
+                .unwrap();
+            assert_eq!(focused_node(&session, &tracker), Some(settings_id));
+            let settings_a11y = session
+                .app
+                .screen()
+                .accessibility(Some("id:nav-3"))
+                .unwrap()
+                .unwrap();
+            assert_eq!(settings_a11y.role, Some(AccessibilityRole::Button));
+            assert!(!settings_a11y.name.is_empty());
+
+            session.app.press_key("space").unwrap();
+            session.app.settle();
+            assert_eq!(session.handle.read(|_, ui| ui.page), 3);
         }
-
-        session.app.press_key("tab").unwrap();
-        let settings_id = session
-            .app
-            .screen()
-            .press_target("id:nav-3")
-            .unwrap()
-            .unwrap();
-        assert_eq!(focused_node(&session, &tracker), Some(settings_id));
-        let settings_a11y = session
-            .app
-            .screen()
-            .accessibility(Some("id:nav-3"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(settings_a11y.role, Some(AccessibilityRole::Button));
-        assert!(!settings_a11y.name.is_empty());
-
-        session.app.press_key("space").unwrap();
-        session.app.settle();
-        assert_eq!(session.handle.read(|_, ui| ui.page), 3);
     }
 }
 

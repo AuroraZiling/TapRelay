@@ -86,8 +86,13 @@ pub fn render_group_detail(ctx: &UiContext) -> AnyElement {
             }
         });
 
+    let revert_active = computed({
+        let dlg = ctx.active_dialog;
+        let rec = ctx.recording;
+        move || name_focused.get() && dlg.get() == 0 && !rec.get()
+    });
     let ctx_revert = ctx.clone();
-    let revert_listener = when(name_focused, move || {
+    let revert_listener = when(revert_active, move || {
         let ctx_revert = ctx_revert.clone();
         on_key_with(
             "escape",
@@ -96,11 +101,7 @@ pub fn render_group_detail(ctx: &UiContext) -> AnyElement {
                 ..KeyOptions::default()
             },
             move |_| {
-                if ctx_revert.active_dialog.get_untracked() == 0
-                    && !ctx_revert.recording.get_untracked()
-                {
-                    ctx_revert.dispatch(UiCommand::Group("revert-name", String::new()));
-                }
+                ctx_revert.dispatch(UiCommand::Group("revert-name", String::new()));
             },
         );
         view().hidden()

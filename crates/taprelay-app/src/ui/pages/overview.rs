@@ -323,10 +323,13 @@ fn shortcuts(ctx: &UiContext) -> AnyElement {
                 .collect::<Vec<_>>()
         })
     });
-    let ctx_groups = ctx.clone();
+    let ctx_all_apps = ctx.clone();
+    let all_apps = computed(move || ctx_all_apps.tr("common.all_apps"));
+    let ctx_local = ctx.clone();
+    let local = computed(move || ctx_local.tr("overview.local"));
     let groups = computed(move || {
-        let all_apps = ctx_groups.tr("common.all_apps");
-        let local = ctx_groups.tr("overview.local");
+        let all_apps = all_apps.get();
+        let local = local.get();
         let mut grouped: Vec<ScopeGroup> = Vec::new();
         for row in rows.get() {
             if let Some(group) = grouped.iter_mut().find(|g| g.scope == row.scope) {
@@ -484,7 +487,6 @@ fn shortcuts(ctx: &UiContext) -> AnyElement {
                                 groups,
                                 |group| group.scope.clone(),
                                 move |group, _| {
-                                    let ctx_hdr = ctx.clone();
                                     let ctx_rows = ctx.clone();
                                     let scope = computed(move || group.with(|g| g.scope.clone()));
                                     let group_rows =
@@ -496,13 +498,12 @@ fn shortcuts(ctx: &UiContext) -> AnyElement {
                                         .child(when(
                                             move || !scope.with(String::is_empty),
                                             move || {
-                                                let ctx_lbl = ctx_hdr.clone();
                                                 dynamic(move || {
                                                     let name = scope.get();
                                                     let ic = scope_icon(
                                                         &name,
-                                                        &ctx_lbl.tr("common.all_apps"),
-                                                        &ctx_lbl.tr("overview.local"),
+                                                        &all_apps.get(),
+                                                        &local.get(),
                                                     );
                                                     view()
                                                         .w_full()

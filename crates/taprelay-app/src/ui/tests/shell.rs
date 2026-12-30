@@ -934,3 +934,162 @@ fn mouse_side_buttons_and_keyboard_navigate_history_and_respect_guards() {
     );
     assert_eq!(route(&session), (1, true));
 }
+
+#[test]
+fn clicking_active_navigation_item_is_a_noop_without_loading_or_busy_state() {
+    use std::sync::atomic::AtomicUsize;
+
+    use crate::runtime::commands::{BindingCommand, CaptureTarget};
+    use nsh_core::MountItem;
+    use taprelay_core::function::FunctionId;
+
+    let mut config = config_with_saved_mapping("Speed");
+    config
+        .functions
+        .get_mut(&FunctionId::MediaPlayPause)
+        .unwrap()
+        .enabled = true;
+    let mut session = open_with_config(900., 500., config, None);
+    session.settle();
+    session.handle.with(|ctx| ctx.set_auto_pump(false));
+
+    let creates = Arc::new(AtomicUsize::new(0));
+    let removes = Arc::new(AtomicUsize::new(0));
+    let creates_obs = creates.clone();
+    let removes_obs = removes.clone();
+    session.app.observe(move |_, batch| {
+        for item in &batch.items {
+            match item {
+                MountItem::Create { .. } => {
+                    creates_obs.fetch_add(1, Ordering::Relaxed);
+                }
+                MountItem::Remove { .. } => {
+                    removes_obs.fetch_add(1, Ordering::Relaxed);
+                }
+                _ => {}
+            }
+        }
+    });
+
+    let assert_not_busy = |session: &TestSession, context: &str| {
+        let (busy, edits_blocked, groups_busy, mapping_busy, problem_busy, progress_empty) =
+            session.handle.read(|controller, ui| {
+                (
+                    controller.runtime.busy(),
+                    controller.runtime.edits_blocked(),
+                    ui.groups.busy,
+                    ui.mapping.busy,
+                    ui.problem_busy,
+                    ui.progress_message.is_empty(),
+                )
+            });
+        assert!(!busy, "{context}: runtime.busy() should stay false");
+        assert!(
+            !edits_blocked,
+            "{context}: runtime.edits_blocked() should stay false"
+        );
+        assert!(!groups_busy, "{context}: ui.groups.busy should stay false");
+        assert!(
+            !mapping_busy,
+            "{context}: ui.mapping.busy should stay false"
+        );
+        assert!(
+            !problem_busy,
+            "{context}: ui.problem_busy should stay false"
+        );
+        assert!(
+            progress_empty,
+            "{context}: ui.progress_message should stay empty"
+        );
+    };
+
+    for (selector, page) in [
+        ("id:0-0", 0),
+        ("id:0-1", 1),
+        ("id:0-2", 4),
+        ("id:0-3", 2),
+        ("id:nav-3", 3),
+    ] {
+        if session.handle.read(|_, ui| ui.page) != page {
+            session.app.press(selector).unwrap();
+            assert_eq!(session.handle.read(|_, ui| ui.page), page);
+            assert_not_busy(&session, &format!("switching to {selector}"));
+        }
+
+        creates.store(0, Ordering::Relaxed);
+        removes.store(0, Ordering::Relaxed);
+        session.app.press(selector).unwrap();
+        assert_eq!(session.handle.read(|_, ui| ui.page), page);
+        assert_not_busy(&session, &format!("re-clicking active {selector}"));
+        assert_eq!(
+            creates.load(Ordering::Relaxed),
+            0,
+            "re-clicking active {selector} must not create nodes"
+        );
+        assert_eq!(
+            removes.load(Ordering::Relaxed),
+            0,
+            "re-clicking active {selector} must not remove nodes"
+        );
+    }
+
+    session.app.press("id:0-1").unwrap();
+    session.app.press("id:custom-mappings").unwrap();
+    assert_eq!(
+        session.handle.read(|_, ui| (ui.page, ui.mapping.open)),
+        (1, true)
+    );
+    creates.store(0, Ordering::Relaxed);
+    removes.store(0, Ordering::Relaxed);
+    session.app.press("id:0-1").unwrap();
+    assert_eq!(
+        session.handle.read(|_, ui| (ui.page, ui.mapping.open)),
+        (1, true)
+    );
+    assert_not_busy(&session, "re-clicking 0-1 on custom mappings");
+    assert_eq!(creates.load(Ordering::Relaxed), 0);
+    assert_eq!(removes.load(Ordering::Relaxed), 0);
+
+    session.app.press("id:mapping-edit-1").unwrap();
+    session.app.type_text("id:mapping-name", " Dirty").unwrap();
+    session.app.press("id:0-1").unwrap();
+    assert!(
+        session
+            .handle
+            .read(|_, ui| ui.mapping.editor && !ui.mapping.leave_open)
+    );
+    assert_not_busy(&session, "re-clicking 0-1 in dirty mapping editor");
+
+    session.app.press("id:0-0").unwrap();
+    assert!(session.handle.read(|_, ui| ui.mapping.leave_open));
+    assert_eq!(
+        session.app.screen().matches("id:mapping-leave-dialog"),
+        Ok(true)
+    );
+    session.app.press("id:dialog-discard").unwrap();
+    session.handle.with(|ctx| ctx.set_auto_pump(true));
+    session.settle();
+    assert_eq!(session.handle.read(|_, ui| ui.page), 0);
+
+    session.app.press("id:0-1").unwrap();
+    session.settle();
+    session.handle.with(|ctx| ctx.set_auto_pump(false));
+    session
+        .handle
+        .dispatch(UiCommand::Binding(BindingCommand::BeginCapture(
+            CaptureTarget {
+                id: FunctionId::MediaPlayPause,
+                slot: 0,
+            },
+        )));
+    assert!(
+        session
+            .handle
+            .read(|c, _| c.recording() || c.runtime.edits_blocked())
+    );
+    session.app.press("id:0-0").unwrap();
+    session.handle.with(|ctx| ctx.set_auto_pump(true));
+    session.settle();
+    assert!(!session.handle.read(|c, _| c.recording()));
+    assert_eq!(session.handle.read(|_, ui| ui.page), 0);
+}

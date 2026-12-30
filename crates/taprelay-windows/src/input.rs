@@ -1161,11 +1161,23 @@ fn prepare_hook_result_at(result: &mut RouteResult, captured: Instant) -> bool {
                 down,
                 created,
             } => {
-                PASSTHROUGH.with(|link| {
-                    if let Some(link) = link.borrow().as_ref() {
-                        link.submit_mapping(output, token, down, created);
-                    }
+                let admitted = PASSTHROUGH.with(|link| {
+                    link.borrow()
+                        .as_ref()
+                        .is_some_and(|link| link.submit_mapping(output, token, down, created))
                 });
+                if !admitted && down {
+                    if let Some(input) = POLICY.with(|slot| {
+                        slot.borrow_mut()
+                            .as_mut()?
+                            .router
+                            .reject_mapping_press(token)
+                    }) {
+                        result.consume = false;
+                        kept.push(RoutedOutput::Local(input));
+                    }
+                    continue;
+                }
                 kept.push(RoutedOutput::Mapping {
                     id,
                     output,
@@ -1550,6 +1562,76 @@ unsafe extern "system" fn mouse_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESU
 mod tests {
     use super::*;
     use windows::core::w;
+
+    #[test]
+    fn rejected_mapping_stays_local_until_released_even_if_the_receiver_recovers() {
+        use taprelay_core::{
+            function::{ModifierSet, Shortcut},
+            mapping::{CustomMapping, MappingOutput},
+        };
+        let (link, queue) = InputLink::channel(Arc::new(std::sync::atomic::AtomicU64::new(1)));
+        link.set_mapping_profile(true);
+        let mut policy = HookPolicy::new();
+        policy.router.update_mappings(&[CustomMapping {
+            id: 1,
+            name: "Right".into(),
+            enabled: true,
+            shortcuts: vec![Shortcut::keyboard(ModifierSet::empty(), 0x41)],
+            output: MappingOutput::Keyboard {
+                usage: 0x4f,
+                modifiers: 0,
+            },
+            groups: Default::default(),
+        }]);
+        policy.router.set_listening(true);
+        POLICY.with(|slot| *slot.borrow_mut() = Some(policy));
+        let edge = |down| {
+            let event = InputEvent {
+                code: InputCode::Key(0x41),
+                down,
+                captured: Instant::now(),
+            };
+            let mut result = POLICY.with(|slot| {
+                slot.borrow_mut()
+                    .as_mut()
+                    .unwrap()
+                    .route_edge(event, false, None)
+            });
+            assert!(prepare_hook_result_at(&mut result, event.captured));
+            result
+        };
+        for attached in [false, true] {
+            PASSTHROUGH.with(|slot| *slot.borrow_mut() = attached.then(|| link.clone()));
+            let press = edge(true);
+            assert!(!press.consume);
+            assert!(
+                !press
+                    .outputs
+                    .iter()
+                    .any(|o| matches!(o, RoutedOutput::Mapping { .. }))
+            );
+            PASSTHROUGH.with(|slot| *slot.borrow_mut() = Some(link.clone()));
+            link.set_ready(1);
+            assert!(!edge(true).consume);
+            assert!(!edge(false).consume);
+            assert!(queue.try_recv().is_err());
+
+            assert!(edge(true).consume);
+            assert!(matches!(
+                queue.try_recv().unwrap().event,
+                PassthroughEvent::Mapping { down: true, .. }
+            ));
+            link.disconnect();
+            assert!(edge(false).consume);
+        }
+        drop(queue);
+        link.set_ready(1);
+        assert!(!edge(true).consume);
+        assert!(link.take_failure().is_some());
+        assert!(!edge(false).consume);
+        POLICY.with(|slot| slot.borrow_mut().take());
+        PASSTHROUGH.with(|slot| slot.borrow_mut().take());
+    }
 
     #[test]
     fn passthrough_exit_queues_held_mapping_releases_before_closing_admission() {

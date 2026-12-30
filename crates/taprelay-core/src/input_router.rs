@@ -390,6 +390,20 @@ impl InputRouter {
         }
     }
 
+    pub fn reject_mapping_press(&mut self, token: u64) -> Option<PhysicalInput> {
+        let code = self
+            .mapping_active
+            .iter()
+            .find_map(|(&code, (_, owner))| (*owner == token).then_some(code))?;
+        self.mapping_active.remove(&code);
+        if self.passthrough {
+            self.suppressed_until_up.insert(code);
+            return None;
+        }
+        self.local_held.insert(code);
+        Some(PhysicalInput::Edge { code, down: true })
+    }
+
     pub fn terminate(&mut self, _reason: RouterReason) -> RouteResult {
         let mut result = RouteResult {
             revision: self.revision,
@@ -1026,6 +1040,22 @@ mod tests {
         router.route_event(event(code, false));
         assert!(mapped(&router.route_event(event(code, true)))[0].0);
         assert!(!mapped(&router.set_listening(false))[0].0);
+    }
+
+    #[test]
+    fn rejected_mapping_during_passthrough_never_leaks_to_the_host() {
+        let (mut router, _) = custom_router();
+        router.set_passthrough(true);
+        let code = InputCode::Mouse(MouseButton::Side1);
+        let press = router.route_event(event(code, true));
+        let token = mapped(&press)[0].1;
+        assert!(router.reject_mapping_press(token).is_none());
+        assert!(mapped(&router.set_passthrough(false)).is_empty());
+        for down in [true, false] {
+            let result = router.route_event(event(code, down));
+            assert!(result.consume && result.outputs.is_empty());
+        }
+        assert!(mapped(&router.route_event(event(code, true)))[0].0);
     }
 
     #[test]

@@ -299,6 +299,7 @@ pub struct PageScroll {
     always_show_scrollbar: bool,
     padding: Length,
     gap: Length,
+    fading_edge: FadingEdge,
     element_ref: Option<ElementRef>,
     test_id: Option<SharedString>,
     children: Vec<AnyElement>,
@@ -316,6 +317,7 @@ impl PageScroll {
             always_show_scrollbar: false,
             padding: rems(1.5).into(),
             gap: rems(1.0).into(),
+            fading_edge: FadingEdge::both(px(12.0)),
             element_ref: None,
             test_id: None,
             children: Vec::new(),
@@ -334,6 +336,11 @@ impl PageScroll {
 
     pub fn gap(mut self, gap: impl Into<Length>) -> Self {
         self.gap = gap.into();
+        self
+    }
+
+    pub fn fading_edge(mut self, edge: FadingEdge) -> Self {
+        self.fading_edge = edge;
         self
     }
 
@@ -366,10 +373,11 @@ impl IntoElement for PageScroll {
             content = content.child(child);
         }
 
+        let fading_edge = self.fading_edge;
         let mut sc = scroll()
             .flex_1()
             .w_full()
-            .fading_edge_length(|| FadingEdge::both(px(12.0)))
+            .fading_edge_length(move || fading_edge)
             .scrollbar(taprelay_scrollbar_theme(self.always_show_scrollbar))
             .child(content);
 

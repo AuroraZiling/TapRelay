@@ -5,7 +5,7 @@ use nsh_core::{LiveRegion, prelude::*};
 use crate::{
     components::{IntoPointProp, card::Card},
     theme::adaptive_color,
-    typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_SMALL, TITLE},
+    typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_SMALL, TITLE_SMALL},
 };
 
 pub const MAX_RIPPLE_RINGS: usize = 16;
@@ -211,7 +211,7 @@ impl StatusIndicator {
 
 impl IntoElement for StatusIndicator {
     fn into_element(self) -> AnyElement {
-        let tone = self.tone;
+        let tone = computed(move || self.tone.get());
         let label = computed(move || self.label.get());
 
         let mut dot = view()
@@ -237,7 +237,13 @@ impl IntoElement for StatusIndicator {
             .child(
                 text(move || label.get())
                     .text_size(BODY_SMALL)
-                    .text_color(adaptive_color(|p| p.foreground)),
+                    .text_color(move || {
+                        if matches!(tone.get(), StatusTone::Disconnected | StatusTone::Neutral) {
+                            adaptive_color(|p| p.muted_foreground)
+                        } else {
+                            adaptive_color(|p| p.foreground)
+                        }
+                    }),
             );
 
         if let Some(id) = self.test_id {
@@ -315,7 +321,7 @@ impl IntoElement for StatusCard {
         let heading = self.heading;
         let tone = computed(move || self.tone.get());
         let status_label = self.status_label;
-        let content_origin = signal(point(px(16.0), px(16.0)));
+        let content_origin = signal(point(px(20.0), px(16.0)));
         let left_col_origin = signal(point(px(0.0), px(0.0)));
         let status_row_origin = signal(point(px(0.0), px(44.0)));
         let dot_center_local = signal(point(px(5.0), px(10.0)));
@@ -344,7 +350,7 @@ impl IntoElement for StatusCard {
                 text(move || heading.get())
                     .role(AccessibilityRole::Header)
                     .accessibility_level(2u32)
-                    .text_size(TITLE)
+                    .text_size(TITLE_SMALL)
                     .font_weight(FontWeight::SEMIBOLD)
                     .truncate()
                     .text_color(adaptive_color(|p| p.foreground)),
@@ -370,6 +376,8 @@ impl IntoElement for StatusCard {
             .flex_row()
             .items_center()
             .justify_between()
+            .px(rems(1.25))
+            .py(rems(1.0))
             .gap(rems(1.0))
             .on_layout(move |b: &Bounds<Points>| content_origin.set(b.origin));
         if let Some(leading) = self.leading {
@@ -387,7 +395,11 @@ impl IntoElement for StatusCard {
             );
         }
 
-        let mut card = Card::new().overflow_hidden().with_style(|v| v.relative());
+        let mut card = Card::new()
+            .padding(px(0.0))
+            .gap(px(0.0))
+            .overflow_hidden()
+            .with_style(|v| v.relative());
 
         if let Some(ripples) = self.ripples {
             card = card.child(

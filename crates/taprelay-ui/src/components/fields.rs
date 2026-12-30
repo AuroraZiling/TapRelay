@@ -16,7 +16,7 @@ pub fn text_field() -> Input {
         .bg(adaptive_color(|p| p.group_box))
         .text_size(BODY_SMALL)
         .text_color(adaptive_color(|p| p.foreground))
-        .placeholder_color(move || color(adaptive_color(|p| p.muted_foreground)))
+        .placeholder_color(move || color(adaptive_color(|p| p.muted_foreground.opacity(0.72))))
         .caret_color(move || color(adaptive_color(|p| p.primary)))
         .selection_color(move || color(adaptive_color(|p| p.selection)))
         .border_1()
@@ -25,7 +25,7 @@ pub fn text_field() -> Input {
         .focus(|s| {
             s.border_color(adaptive_color(|p| p.ring))
                 .ring(px(2.0))
-                .ring_color(adaptive_color(|p| p.ring.opacity(0.25)))
+                .ring_color(adaptive_color(|p| p.ring.opacity(0.22)))
         })
         .disabled_style(|s| s.opacity(0.5))
 }
@@ -39,9 +39,8 @@ pub fn checkbox_row(checked: Memo<bool>) -> CheckboxElement {
         .items_center()
         .gap(rems(0.75))
         .px(rems(0.75))
-        .py(rems(0.625))
+        .py(rems(0.5))
         .select_none()
-        .cursor_pointer()
         .bg(move || {
             if checked.get() {
                 adaptive_color(|p| p.selected_tint_bg())
@@ -74,7 +73,7 @@ pub fn checkbox_row(checked: Memo<bool>) -> CheckboxElement {
                 .justify_center()
                 .rounded(px(RADIUS_SM_PT))
                 .border_1()
-                .border_color(adaptive_color(|p| p.muted_foreground.opacity(0.75)))
+                .border_color(adaptive_color(|p| p.input))
                 .checked(|s| {
                     s.bg(adaptive_color(|p| p.primary))
                         .border_color(adaptive_color(|p| p.primary))

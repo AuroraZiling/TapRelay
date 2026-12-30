@@ -1,8 +1,8 @@
 use nsh_core::{LineHeight, prelude::*};
 
 use crate::{
-    theme::{RADIUS_LG_PT, adaptive_color},
-    typography::TITLE_COMPACT,
+    theme::{Palette, RADIUS_XL_PT, adaptive_color},
+    typography::DESCRIPTION_SMALL,
 };
 
 pub struct Card {
@@ -116,13 +116,13 @@ impl IntoElement for Card {
     fn into_element(self) -> AnyElement {
         let bg_override = self.bg_override;
         let border_override = self.border_override;
-        let always_bordered = self.always_bordered;
+        let _ = self.always_bordered;
 
         let mut body = view()
             .w_full()
             .p(self.padding)
             .gap(self.gap)
-            .rounded(px(RADIUS_LG_PT))
+            .rounded(px(RADIUS_XL_PT))
             .bg(move || {
                 bg_override
                     .as_ref()
@@ -130,18 +130,12 @@ impl IntoElement for Card {
                     .unwrap_or_else(|| adaptive_color(|p| p.group_box))
             })
             .text_color(adaptive_color(|p| p.group_box_foreground))
-            .border(move || {
-                if always_bordered || !dark() {
-                    px(1.0)
-                } else {
-                    px(0.0)
-                }
-            })
+            .border_1()
             .border_color(move || {
                 border_override
                     .as_ref()
                     .map(Reactive::get)
-                    .unwrap_or_else(|| adaptive_color(|p| p.border))
+                    .unwrap_or_else(|| adaptive_color(Palette::card_border))
             });
 
         if self.overflow_hidden {
@@ -158,12 +152,17 @@ impl IntoElement for Card {
         }
 
         if let Some(title_prop) = self.title {
-            let mut header = view().w_full().flex_row().items_center().justify_between();
+            let mut header = view()
+                .w_full()
+                .px(rems(0.25))
+                .flex_row()
+                .items_center()
+                .justify_between();
             header = header.child(
                 text(move || title_prop.get())
                     .role(AccessibilityRole::Header)
                     .accessibility_level(2u32)
-                    .text_size(TITLE_COMPACT)
+                    .text_size(DESCRIPTION_SMALL)
                     .line_height(LineHeight::Multiple(1.25))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(adaptive_color(|p| p.muted_foreground)),
@@ -172,7 +171,7 @@ impl IntoElement for Card {
                 header = header.child(right);
             }
 
-            let mut wrapper = view().w_full().gap(rems(0.75)).child(header).child(body);
+            let mut wrapper = view().w_full().gap(rems(0.5)).child(header).child(body);
             if let Some(id) = self.test_id {
                 wrapper = wrapper.test_id(&id);
             }

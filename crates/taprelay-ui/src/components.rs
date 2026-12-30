@@ -21,7 +21,7 @@ use nsh_core::prelude::{Memo, Point, Points, Reactive, ReadSignal, Signal};
 pub use self::{
     alert::{ActionAlert, AlertTone},
     button::{Button, ButtonSize, ButtonVariant, TooltipGroup, reactive_tooltip, styled_tooltip},
-    capture_button::{CaptureButton, keycaps},
+    capture_button::{CaptureButton, keycaps, output_keycaps},
     card::Card,
     fields::{checkbox_row, text_field},
     layout::{

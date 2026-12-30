@@ -52,10 +52,10 @@ where
 }
 
 #[test]
-fn all_53_vendored_svg_icons_and_raster_helpers_are_valid() {
-    assert_eq!(IconName::ALL.len(), 53);
+fn all_54_vendored_svg_icons_and_raster_helpers_are_valid() {
+    assert_eq!(IconName::ALL.len(), 54);
     let unique: BTreeSet<IconName> = IconName::ALL.into_iter().collect();
-    assert_eq!(unique.len(), 53);
+    assert_eq!(unique.len(), 54);
 
     for name in IconName::ALL {
         let markup = name.svg_markup();

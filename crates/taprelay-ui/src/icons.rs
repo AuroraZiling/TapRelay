@@ -34,6 +34,7 @@ pub enum IconName {
     CircleCheck,
     CircleX,
     Close,
+    Ellipsis,
     FileText,
     Folder,
     FolderOpen,
@@ -79,7 +80,7 @@ pub enum IconName {
 }
 
 impl IconName {
-    pub const ALL: [Self; 53] = [
+    pub const ALL: [Self; 54] = [
         Self::AppWindow,
         Self::ArrowRight,
         Self::Bluetooth,
@@ -91,6 +92,7 @@ impl IconName {
         Self::CircleCheck,
         Self::CircleX,
         Self::Close,
+        Self::Ellipsis,
         Self::FileText,
         Self::Folder,
         Self::FolderOpen,
@@ -148,6 +150,7 @@ impl IconName {
             Self::CircleCheck => include_str!("../assets/icons/circle-check.svg"),
             Self::CircleX => include_str!("../assets/icons/circle-x.svg"),
             Self::Close => include_str!("../assets/icons/close.svg"),
+            Self::Ellipsis => include_str!("../assets/icons/ellipsis.svg"),
             Self::FileText => include_str!("../assets/icons/file-text.svg"),
             Self::Folder => include_str!("../assets/icons/folder.svg"),
             Self::FolderOpen => include_str!("../assets/icons/folder-open.svg"),

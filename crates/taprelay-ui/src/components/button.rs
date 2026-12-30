@@ -17,9 +17,11 @@ use crate::{
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ButtonVariant {
     Primary,
+    SoftPrimary,
     #[default]
     Secondary,
     Ghost,
+    GhostDanger,
     Danger,
     Link,
     LightActiveTint,
@@ -104,12 +106,20 @@ impl Button {
         Self::new().variant(ButtonVariant::Primary)
     }
 
+    pub fn soft_primary() -> Self {
+        Self::new().variant(ButtonVariant::SoftPrimary)
+    }
+
     pub fn secondary() -> Self {
         Self::new().variant(ButtonVariant::Secondary)
     }
 
     pub fn ghost() -> Self {
         Self::new().variant(ButtonVariant::Ghost)
+    }
+
+    pub fn danger_ghost() -> Self {
+        Self::new().variant(ButtonVariant::GhostDanger)
     }
 
     pub fn danger() -> Self {
@@ -476,6 +486,7 @@ impl IntoElement for Button {
         });
         let is_active_choice =
             computed(move || selected_memo.get() || toggled_memo.get() == Some(true));
+        let has_text_override = self.text_color_override.is_some();
         let text_override = self.text_color_override;
 
         let fg_color = Rc::new(move || {
@@ -485,6 +496,7 @@ impl IntoElement for Button {
             let is_selected = is_active_choice.get();
             match variant {
                 ButtonVariant::Primary => adaptive_color(|p| p.primary_foreground),
+                ButtonVariant::SoftPrimary => adaptive_color(|p| p.primary),
                 ButtonVariant::Danger => adaptive_color(|p| p.danger_foreground),
                 ButtonVariant::Link => adaptive_color(|p| p.link),
                 ButtonVariant::LightActiveTint => {
@@ -526,6 +538,7 @@ impl IntoElement for Button {
                         adaptive_color(|p| p.foreground)
                     }
                 }
+                ButtonVariant::GhostDanger => adaptive_color(|p| p.muted_foreground),
             }
         });
 
@@ -533,6 +546,7 @@ impl IntoElement for Button {
             let is_selected = is_active_choice.get();
             match variant {
                 ButtonVariant::Primary => adaptive_color(|p| p.primary),
+                ButtonVariant::SoftPrimary => adaptive_color(Palette::selected_tint_bg),
                 ButtonVariant::Danger => adaptive_color(|p| p.danger),
                 ButtonVariant::Link => AdaptiveColor::TRANSPARENT,
                 ButtonVariant::LightActiveTint => {
@@ -568,6 +582,7 @@ impl IntoElement for Button {
                         AdaptiveColor::TRANSPARENT
                     }
                 }
+                ButtonVariant::GhostDanger => AdaptiveColor::TRANSPARENT,
             }
         };
 
@@ -575,6 +590,7 @@ impl IntoElement for Button {
             let is_selected = is_active_choice.get();
             match variant {
                 ButtonVariant::Primary => adaptive_color(|p| p.primary_hover),
+                ButtonVariant::SoftPrimary => adaptive_color(Palette::selected_tint_hover_bg),
                 ButtonVariant::Danger => adaptive_color(|p| p.danger_hover),
                 ButtonVariant::Link => AdaptiveColor::TRANSPARENT,
                 ButtonVariant::LightActiveTint => {
@@ -604,6 +620,7 @@ impl IntoElement for Button {
                     }
                 }
                 ButtonVariant::Ghost => adaptive_color(|p| p.button_hover),
+                ButtonVariant::GhostDanger => adaptive_color(|p| p.danger.opacity(0.12)),
             }
         };
 
@@ -611,6 +628,7 @@ impl IntoElement for Button {
             let is_selected = is_active_choice.get();
             match variant {
                 ButtonVariant::Primary => adaptive_color(|p| p.primary_active),
+                ButtonVariant::SoftPrimary => adaptive_color(Palette::selected_tint_active_bg),
                 ButtonVariant::Danger => adaptive_color(|p| p.danger_active),
                 ButtonVariant::Link => AdaptiveColor::TRANSPARENT,
                 ButtonVariant::LightActiveTint => {
@@ -640,6 +658,7 @@ impl IntoElement for Button {
                     }
                 }
                 ButtonVariant::Ghost => adaptive_color(|p| p.button_active),
+                ButtonVariant::GhostDanger => adaptive_color(|p| p.danger.opacity(0.20)),
             }
         };
 
@@ -679,30 +698,41 @@ impl IntoElement for Button {
             .gap(gap_len)
             .rounded(px(RADIUS_MD_PT))
             .select_none()
-            .cursor_pointer()
+            .when(variant == ButtonVariant::Link, |b| b.cursor_pointer())
             .bg(bg_color)
             .text_color(move || fg_root())
             .transition_colors()
-            .duration(120.0)
+            .duration(|| if reduce_motion() { 0.0_f32 } else { 120.0 })
             .when(
                 matches!(
                     variant,
-                    ButtonVariant::Secondary | ButtonVariant::LightActiveTint
+                    ButtonVariant::Secondary
+                        | ButtonVariant::LightActiveTint
+                        | ButtonVariant::SoftPrimary
                 ),
                 |b| {
-                    b.border(move || if dark() { px(0.0) } else { px(1.0) })
-                        .border_color(move || {
-                            if is_active_choice.get() {
-                                adaptive_color(|p| p.group_box.blend(p.primary.opacity(0.35)))
-                            } else {
-                                adaptive_color(|p| p.border)
-                            }
-                        })
+                    b.border_1().border_color(move || {
+                        if variant == ButtonVariant::SoftPrimary {
+                            adaptive_color(|p| {
+                                p.group_box.blend(p.primary.opacity(if p.is_dark {
+                                    0.30
+                                } else {
+                                    0.25
+                                }))
+                            })
+                        } else if is_active_choice.get() {
+                            adaptive_color(|p| p.group_box.blend(p.primary.opacity(0.35)))
+                        } else {
+                            adaptive_color(Palette::card_border)
+                        }
+                    })
                 },
             )
             .hover(move |s| {
                 if variant == ButtonVariant::Link {
                     s.underline()
+                } else if variant == ButtonVariant::GhostDanger {
+                    s.bg(hover_bg).text_color(adaptive_color(|p| p.danger))
                 } else {
                     s.bg(hover_bg)
                 }
@@ -710,6 +740,8 @@ impl IntoElement for Button {
             .active(move |s| {
                 if variant == ButtonVariant::Link {
                     s.opacity(0.8)
+                } else if variant == ButtonVariant::GhostDanger {
+                    s.bg(active_bg).text_color(adaptive_color(|p| p.danger))
                 } else {
                     s.bg(active_bg)
                 }
@@ -740,10 +772,10 @@ impl IntoElement for Button {
 
         if let Some(leading) = self.leading_icon {
             let fg_icon = fg_color.clone();
-            let mut ic = icon(leading)
-                .size(icon_len)
-                .color(move || fg_icon())
-                .spin(self.icon_spin);
+            let mut ic = icon(leading).size(icon_len).spin(self.icon_spin);
+            if variant != ButtonVariant::GhostDanger || has_text_override {
+                ic = ic.color(move || fg_icon());
+            }
             if (self.icon_scale - 1.0).abs() > f32::EPSILON {
                 ic = ic.scale(self.icon_scale);
             }
@@ -751,22 +783,27 @@ impl IntoElement for Button {
         }
         if let Some(label_prop) = self.label {
             let fg_lbl = fg_color.clone();
-            el = el.child(
-                text(move || label_prop.get())
-                    .min_w(px(0.0))
-                    .max_w_full()
-                    .text_size(font_len)
-                    .line_height(CONTROL_LINE_HEIGHT)
-                    .text_color(move || fg_lbl())
-                    .truncate(),
-            );
+            let mut lbl = text(move || label_prop.get())
+                .min_w(px(0.0))
+                .max_w_full()
+                .text_size(font_len)
+                .line_height(CONTROL_LINE_HEIGHT)
+                .truncate();
+            if variant != ButtonVariant::GhostDanger || has_text_override {
+                lbl = lbl.text_color(move || fg_lbl());
+            }
+            el = el.child(lbl);
         }
         for child in self.children {
             el = el.child(child);
         }
         if let Some(trailing) = self.trailing_icon {
             let fg_trail = fg_color;
-            el = el.child(icon(trailing).size(icon_len).color(move || fg_trail()));
+            let mut ic = icon(trailing).size(icon_len);
+            if variant != ButtonVariant::GhostDanger || has_text_override {
+                ic = ic.color(move || fg_trail());
+            }
+            el = el.child(ic);
         }
         if let Some(custom) = self.custom_style {
             el = custom(el);

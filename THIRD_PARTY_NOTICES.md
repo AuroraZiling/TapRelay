@@ -12,7 +12,7 @@ in this project, and components with special attribution requirements.
 - Source: [Lucide](https://github.com/lucide-icons/lucide), including icons derived
   from [Feather](https://github.com/feathericons/feather), supplied by
   [GPUI Kit Assets](https://github.com/longbridge/gpui-kit/tree/v0.11.0) 0.11.0.
-- Paths: 53 SVG icons vendored in `crates/taprelay-ui/assets/icons/*.svg`; the ScreenShare path in
+- Paths: 54 SVG icons vendored in `crates/taprelay-ui/assets/icons/*.svg`; the ScreenShare path in
   `crates/taprelay-windows/src/overlay.rs` and `crates/taprelay-macos/src/overlay.rs` is drawn natively.
 - Modifications: `crates/taprelay-ui/assets/icons/*.svg` are copied from GPUI Kit Assets 0.11.0,
   with `fill="#000000"` changed to `fill="currentColor"` in the four `window-*.svg` caption icons

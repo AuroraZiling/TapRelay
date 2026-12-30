@@ -147,39 +147,40 @@ impl Palette {
     }
 
     pub fn macchiato() -> Self {
-        let background = hex(0x1E2030);
+        let background = hex(0x1D1F2E);
         let foreground = hex(0xCAD3F5);
         let secondary = hex(0x363A4F);
         let input = hex(0x494D64);
         let primary = hex(0x8AADF4);
         let danger = hex(0xED8796);
         let warning = hex(0xEED49F);
-        let shell_solid = hex(0x24273A);
+        let shell_solid = hex(0x181926);
+        let group_box = hex(0x262A3E);
         let star_icon = hex(0xF5A623);
 
         Self {
             is_dark: true,
             background,
             foreground,
-            group_box: background.blend(secondary.opacity(0.3)),
+            group_box,
             group_box_foreground: foreground,
-            popover: background,
+            popover: group_box,
             popover_foreground: foreground,
             primary,
             primary_foreground: shell_solid,
-            primary_hover: primary,
+            primary_hover: hex(0x9AB8F7),
             primary_active: rgba(0x8AADF499).to_hsla(),
             secondary,
             secondary_foreground: foreground,
             secondary_hover: hex(0x494D64),
             secondary_active: hex(0x3A3F55),
             muted: hex(0x282A3A),
-            muted_foreground: hex(0xB8C0E0),
+            muted_foreground: hex(0x9CA5C4),
             accent: hex(0x30344D),
             accent_foreground: foreground,
             border: hex(0x494D64),
             input,
-            ring: hex(0xF4DBD6),
+            ring: primary,
             switch: hex(0x70758D),
             danger,
             danger_foreground: shell_solid,
@@ -211,8 +212,8 @@ impl Palette {
             shell_alpha: MACCHIATO_SHELL_ALPHA,
             warning_signal: warning,
             star_icon,
-            star_banner_bg: hex(0x3D3228),
-            star_banner_border: hex(0x5E4A36),
+            star_banner_bg: hex(0x2D2A37),
+            star_banner_border: hex(0x463F4C),
             star_link_foreground: star_icon.lighten(0.35),
             about_link_colors: [primary, hex(0xC6A0F6), hex(0xA6DA95), warning],
         }
@@ -247,7 +248,115 @@ impl Palette {
     }
 
     pub fn preference_border(&self) -> Hsla {
-        self.border.opacity(if self.is_dark { 0.6 } else { 0.85 })
+        self.border.opacity(if self.is_dark { 0.36 } else { 0.75 })
+    }
+
+    pub fn card_border(&self) -> Hsla {
+        self.border.opacity(if self.is_dark { 0.34 } else { 0.75 })
+    }
+
+    pub fn divider(&self) -> Hsla {
+        self.border.opacity(if self.is_dark { 0.24 } else { 0.55 })
+    }
+
+    pub fn switch_track_off(&self) -> Hsla {
+        if self.is_dark {
+            self.secondary
+        } else {
+            hex(0x8C8FA1)
+        }
+    }
+
+    pub fn switch_track_off_border(&self) -> Hsla {
+        if self.is_dark {
+            self.border.opacity(0.55)
+        } else {
+            self.border
+        }
+    }
+
+    pub fn switch_track_on(&self) -> Hsla {
+        if self.is_dark {
+            hex(0x5B82DF)
+        } else {
+            self.primary
+        }
+    }
+
+    pub fn switch_thumb_off(&self) -> Hsla {
+        if self.is_dark {
+            self.foreground
+        } else {
+            hex(0xFFFFFF)
+        }
+    }
+
+    pub fn switch_thumb_on(&self) -> Hsla {
+        if self.is_dark {
+            hex(0xF5F7FF)
+        } else {
+            hex(0xFFFFFF)
+        }
+    }
+
+    pub fn segmented_track_bg(&self) -> Hsla {
+        if self.is_dark {
+            hex(0x1A1C2A)
+        } else {
+            self.muted
+        }
+    }
+
+    pub fn segmented_thumb_bg(&self) -> Hsla {
+        if self.is_dark {
+            self.secondary
+        } else {
+            self.group_box
+        }
+    }
+
+    pub fn segmented_thumb_border(&self) -> Hsla {
+        self.border.opacity(if self.is_dark { 0.50 } else { 0.75 })
+    }
+
+    pub fn keycap_bg(&self) -> Hsla {
+        if self.is_dark {
+            self.group_box.blend(self.secondary.opacity(0.70))
+        } else {
+            self.background.blend(self.group_box.opacity(0.45))
+        }
+    }
+
+    pub fn keycap_border(&self) -> Hsla {
+        if self.is_dark {
+            self.input.opacity(0.85)
+        } else {
+            self.border
+        }
+    }
+
+    pub fn row_hover_bg(&self) -> Hsla {
+        if self.is_dark {
+            self.accent.opacity(0.40)
+        } else {
+            self.background.opacity(0.60)
+        }
+    }
+
+    pub fn row_active_bg(&self) -> Hsla {
+        if self.is_dark {
+            self.accent.opacity(0.85)
+        } else {
+            self.accent.opacity(0.70)
+        }
+    }
+
+    pub fn scope_pill_bg(&self) -> Hsla {
+        if self.is_dark {
+            self.background.blend(self.secondary.opacity(0.55))
+        } else {
+            self.muted
+        }
     }
 
     pub fn selected_tint_bg(&self) -> Hsla {
@@ -271,6 +380,52 @@ impl Palette {
         } else {
             self.group_box.blend(self.primary.opacity(0.04))
         }
+    }
+
+    pub fn active_receiver_bg(&self) -> Hsla {
+        self.group_box
+            .blend(self.primary.opacity(if self.is_dark { 0.06 } else { 0.04 }))
+    }
+
+    pub fn active_receiver_border(&self) -> Hsla {
+        self.group_box
+            .blend(self.success.opacity(if self.is_dark { 0.34 } else { 0.28 }))
+    }
+
+    pub fn failed_receiver_border(&self) -> Hsla {
+        self.group_box
+            .blend(self.danger.opacity(if self.is_dark { 0.42 } else { 0.35 }))
+    }
+
+    pub fn busy_receiver_border(&self) -> Hsla {
+        self.group_box
+            .blend(self.primary.opacity(if self.is_dark { 0.36 } else { 0.30 }))
+    }
+
+    pub fn device_tile_bg(&self) -> Hsla {
+        if self.is_dark {
+            self.background.blend(self.secondary.opacity(0.65))
+        } else {
+            self.muted
+        }
+    }
+
+    pub fn device_tile_muted_bg(&self) -> Hsla {
+        if self.is_dark {
+            self.group_box.blend(self.secondary.opacity(0.35))
+        } else {
+            self.muted.opacity(0.65)
+        }
+    }
+
+    pub fn success_tint_bg(&self) -> Hsla {
+        self.group_box
+            .blend(self.success.opacity(if self.is_dark { 0.14 } else { 0.10 }))
+    }
+
+    pub fn danger_tint_bg(&self) -> Hsla {
+        self.group_box
+            .blend(self.danger.opacity(if self.is_dark { 0.14 } else { 0.10 }))
     }
 }
 

@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 use crate::{
     components::IntoCollectionProp,
     icons::{IconName, chevron_down, icon},
-    theme::{RADIUS_LG_PT, RADIUS_MD_PT, RADIUS_SM_PT, adaptive_color},
+    theme::{Palette, RADIUS_LG_PT, RADIUS_MD_PT, RADIUS_SM_PT, adaptive_color},
     typography::{CONTROL_LINE_HEIGHT, CONTROL_SMALL},
 };
 
@@ -75,6 +75,7 @@ pub struct ScopePicker {
     overflow_formatter: OverflowFormatter,
     accessibility_label: Option<Reactive<SharedString>>,
     disabled: Reactive<bool>,
+    quiet: Reactive<bool>,
     width: Option<Length>,
     popup_min_width: Length,
     test_id: Option<SharedString>,
@@ -94,6 +95,7 @@ impl ScopePicker {
             overflow_formatter: Rc::new(|count| format!("+{count}").into()),
             accessibility_label: None,
             disabled: Reactive::Static(false),
+            quiet: Reactive::Static(false),
             width: None,
             popup_min_width: rems(14.0).into(),
             test_id: None,
@@ -122,6 +124,11 @@ impl ScopePicker {
 
     pub fn disabled(mut self, disabled: impl IntoReactive<bool>) -> Self {
         self.disabled = disabled.into_reactive();
+        self
+    }
+
+    pub fn quiet(mut self, quiet: impl IntoReactive<bool>) -> Self {
+        self.quiet = quiet.into_reactive();
         self
     }
 
@@ -156,7 +163,9 @@ impl IntoElement for ScopePicker {
         let options_memo = computed(move || self.options.get());
         let selected = self.selected;
         let disabled_memo = computed(move || self.disabled.get());
+        let quiet_memo = computed(move || self.quiet.get());
         let normalized = computed(move || normalize_scope_selection(&selected.get()));
+        let is_all_apps = computed(move || normalized.with(|n| n.contains(ALL_APPS_SCOPE_ID)));
         let visible_limit = self.visible_limit;
         let overflow_formatter = self.overflow_formatter;
         let on_change = self.on_change;
@@ -182,8 +191,9 @@ impl IntoElement for ScopePicker {
 
         let trigger_summary = computed(move || selected_labels.with(|labels| labels.join(", ")));
 
+        let is_auto = self.width == Some(Length::Auto);
         let trigger_ref = element_ref();
-        let mut trigger_btn = button()
+        let trigger_btn = button()
             .element_ref(&trigger_ref)
             .disabled(disabled_memo)
             .accessibility_label(move || {
@@ -196,20 +206,23 @@ impl IntoElement for ScopePicker {
             .flex_row()
             .items_center()
             .justify_between()
-            .h(rems(2.0))
-            .px(rems(0.625))
-            .gap(rems(0.375))
+            .h(rems(1.75))
+            .px(rems(0.5))
+            .gap(rems(0.25))
+            .max_w_full()
             .rounded(px(RADIUS_MD_PT))
-            .bg(adaptive_color(|p| p.group_box))
-            .border_1()
-            .border_color(adaptive_color(|p| p.border))
-            .cursor_pointer()
+            .bg(AdaptiveColor::TRANSPARENT)
             .select_none()
+            .opacity(move || if quiet_memo.get() { 0.55_f32 } else { 1.0_f32 })
             .transition_colors()
             .duration(120.0)
-            .hover(|s| s.bg(adaptive_color(|p| p.secondary_hover)))
-            .focus_visible(|s| s.ring(px(2.0)).ring_color(adaptive_color(|p| p.ring)))
-            .disabled_style(|s| s.opacity(0.5));
+            .hover(|s| s.bg(adaptive_color(Palette::row_hover_bg)).opacity(1.0))
+            .active(|s| s.bg(adaptive_color(Palette::row_active_bg)).opacity(1.0));
+        let mut trigger_btn = Styled::expanded(trigger_btn, |s| {
+            s.bg(adaptive_color(|p| p.secondary)).opacity(1.0)
+        })
+        .focus_visible(|s| s.ring(px(2.0)).ring_color(adaptive_color(|p| p.ring)))
+        .disabled_style(|s| s.opacity(0.5));
 
         if let Some(tid) = self.trigger_test_id {
             trigger_btn = trigger_btn.test_id(&tid);
@@ -225,19 +238,26 @@ impl IntoElement for ScopePicker {
                 let labels = selected_labels.get();
                 let visible = labels.len().min(visible_limit);
                 let overflow = labels.len() - visible;
+                let text_color = move || {
+                    if !is_all_apps.get() && !quiet_memo.get() {
+                        adaptive_color(|p| p.foreground)
+                    } else {
+                        adaptive_color(|p| p.muted_foreground)
+                    }
+                };
                 view()
-                    .flex_1()
+                    .when(!is_auto, |v| v.flex_1())
                     .min_w(px(0.0))
                     .flex_row()
                     .items_center()
                     .gap(rems(0.375))
                     .child(
                         text(labels[..visible].join(" / "))
-                            .flex_1()
+                            .when(!is_auto, |t| t.flex_1())
                             .min_w(px(0.0))
                             .text_size(CONTROL_SMALL)
                             .line_height(CONTROL_LINE_HEIGHT)
-                            .text_color(adaptive_color(|p| p.foreground))
+                            .text_color(text_color)
                             .truncate(),
                     )
                     .when(overflow > 0, |row| {
@@ -274,7 +294,7 @@ impl IntoElement for ScopePicker {
         let pop = menu()
             .presentation(MenuPresentation::Popover)
             .placement(Placement::Bottom)
-            .align(Align::Start)
+            .align(Align::End)
             .offset(px(4.0))
             .on_open_change(move |ev: &MenuEvent| {
                 let MenuEvent::OpenChange(false, reason) = ev else {
@@ -335,7 +355,6 @@ impl IntoElement for ScopePicker {
                         .px(rems(0.5))
                         .py(rems(0.375))
                         .rounded(px(RADIUS_SM_PT))
-                        .cursor_pointer()
                         .select_none()
                         .bg(move || {
                             if is_checked.get() {
@@ -385,7 +404,7 @@ impl IntoElement for ScopePicker {
             .child(pop);
 
         if let Some(w) = self.width {
-            group = group.w(w);
+            group = group.w(w).max_w_full();
         } else {
             group = group.w_full();
         }

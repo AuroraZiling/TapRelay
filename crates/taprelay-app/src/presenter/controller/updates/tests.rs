@@ -229,6 +229,8 @@ fn confirmed_update_handoff_opens_committing_dialog_and_blocks_elevation_while_p
     assert!(app.updates.dialog);
     assert_eq!(app.runtime.config.options.skipped_update_version, None);
 
+    let (_download, rx) = mpsc::channel();
+    app.enqueue_update_download_for_test(rx);
     tx.send(Ok(Check::Available(Target::for_test("2.3.4", false))))
         .unwrap();
     app.poll_updates(Instant::now());
@@ -376,6 +378,8 @@ fn confirmed_update_download_failure_survives_auto_check_toggle_and_skipped_tag(
 
     let (tx, rx) = mpsc::channel();
     app.enqueue_confirmed_update_check_for_test(rx);
+    let (download, rx) = mpsc::channel();
+    app.enqueue_update_download_for_test(rx);
     app.resume_confirmed_update("v2.3.4");
     tx.send(Ok(Check::Available(Target::for_test("2.3.4", false))))
         .unwrap();
@@ -383,14 +387,10 @@ fn confirmed_update_download_failure_survives_auto_check_toggle_and_skipped_tag(
     app.sync(&mut ui);
     assert!(matches!(ui.update_status, UpdateStatus::Downloading(_)));
 
-    let deadline = Instant::now() + Duration::from_secs(3);
-    while ui.update_status != UpdateStatus::DownloadFailed {
-        assert!(Instant::now() < deadline);
-        app.poll_updates(Instant::now());
-        app.sync(&mut ui);
-        std::thread::yield_now();
-    }
-
+    download.send(Err(anyhow!("offline"))).unwrap();
+    app.poll_updates(Instant::now());
+    app.sync(&mut ui);
+    assert_eq!(ui.update_status, UpdateStatus::DownloadFailed);
     assert!(ui.update_dialog_open);
     app.action(&mut ui, Action::SetAutoCheckUpdates, "0")
         .unwrap();

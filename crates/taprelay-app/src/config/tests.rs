@@ -44,6 +44,8 @@ fn invalid_options_are_rejected_instead_of_replaced_with_defaults() {
         serde_json::json!({ "passthrough_overlay": "true" }),
         serde_json::json!({ "passthrough_mouse_percent": 0 }),
         serde_json::json!({ "passthrough_mouse_percent": 101 }),
+        serde_json::json!({ "language": "Chinese" }),
+        serde_json::json!({ "language": "de" }),
         serde_json::json!({ "unknown_setting": true }),
         serde_json::json!({ "skipped_update_version": "v1.0.1-beta" }),
         serde_json::json!({ "auto_check_updates": "false" }),
@@ -251,6 +253,34 @@ fn language_choices_save_and_load_with_catalog_identifiers() {
         assert_eq!(Config::load(&path).unwrap().options.language, language);
         if name != "system" {
             assert_eq!(language.locale(), name);
+        }
+    }
+}
+
+#[test]
+fn legacy_language_values_migrate_on_load_and_save_as_catalog_identifiers() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    for schema in [3, 4] {
+        for (legacy, locale) in [("chinese", "zh-CN"), ("english", "en")] {
+            let mut json = serde_json::to_value(Config::default()).unwrap();
+            json["schema"] = schema.into();
+            json["options"] = serde_json::json!({ "language": legacy, "auto_listen": false });
+            let original = serde_json::to_vec(&json).unwrap();
+            std::fs::write(&path, &original).unwrap();
+
+            let config = Config::load(&path).unwrap();
+            assert_eq!(config.schema, 4);
+            assert_eq!(config.options.language, Language::Locale(locale.into()));
+            assert!(!config.options.auto_listen);
+            assert_eq!(std::fs::read(&path).unwrap(), original);
+            config.save(&path).unwrap();
+            let saved: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(
+                saved["options"]["language"],
+                serde_json::json!({ "locale": locale })
+            );
         }
     }
 }

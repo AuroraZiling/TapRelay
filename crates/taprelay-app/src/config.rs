@@ -87,6 +87,7 @@ pub struct Options {
     pub notifications: bool,
     pub connection_wait_warning: bool,
     pub theme: Theme,
+    #[serde(deserialize_with = "deserialize_language")]
     pub language: Language,
 }
 impl Default for Options {
@@ -135,6 +136,26 @@ pub enum Language {
     System,
     Locale(String),
 }
+
+fn deserialize_language<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Language, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "snake_case")]
+    enum StoredLanguage {
+        Chinese,
+        English,
+        #[serde(untagged)]
+        Current(Language),
+    }
+
+    Ok(match StoredLanguage::deserialize(deserializer)? {
+        StoredLanguage::Chinese => Language::Locale("zh-CN".into()),
+        StoredLanguage::English => Language::Locale("en".into()),
+        StoredLanguage::Current(language) => language,
+    })
+}
+
 impl Language {
     pub fn locale(&self) -> &'static str {
         match self {

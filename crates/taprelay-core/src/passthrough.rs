@@ -211,6 +211,19 @@ impl InputLink {
         self.epoch() == epoch
     }
 
+    pub fn cancel_pending_capture(&self) {
+        if !self.capture_requested() || self.epoch() != 0 {
+            return;
+        }
+        self.update_profile_request(false);
+        if self.mapping_epoch() == 0 {
+            self.suspend();
+        } else {
+            // Mappings may still need to send releases on the armed profile.
+            self.wake();
+        }
+    }
+
     pub fn end(&self) {
         if self.epoch() != 0 && self.mapping_epoch() != 0 {
             self.submit_mapping_event(Event::ReleasePhysical, Instant::now());
@@ -527,6 +540,31 @@ mod observation_tests {
         assert_eq!(link.mapping_epoch(), 0);
         assert_eq!(link.epoch(), 0);
         assert!(link.take_failure().is_some());
+    }
+
+    #[test]
+    fn cancelling_pending_capture_preserves_only_shared_mapping_admission() {
+        for shared in [false, true] {
+            let (link, packets) = InputLink::channel(Arc::new(AtomicU64::new(1)));
+            link.set_profile_available(true);
+            link.set_mapping_profile(shared);
+            let mapping = link.mapping_epoch();
+            assert!(link.request_profile());
+            link.set_ready(1);
+            link.cancel_pending_capture();
+            assert!(!link.capture_requested());
+            assert_eq!(link.profile_request(), mapping);
+            assert_eq!(link.ready(), shared);
+            assert!(packets.try_recv().is_err());
+
+            assert!(link.request_profile());
+            link.set_ready(1);
+            assert!(link.begin());
+            let active = link.epoch();
+            link.cancel_pending_capture();
+            assert_eq!(link.epoch(), active);
+            assert!(link.capture_requested());
+        }
     }
 
     #[test]

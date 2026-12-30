@@ -244,6 +244,69 @@ impl Harness {
         assert!(!self.handle.link.begin());
     }
 
+    fn wake(&mut self) -> (bool, Option<Target>) {
+        use crate::runtime::{Runtime, worker::RuntimeHandle};
+        let initial = self.snapshot();
+        let selected = initial.selected.clone();
+        let transport = Handle {
+            commands: self.handle.commands.clone(),
+            state: self.handle.state.clone(),
+            link: self.handle.link.clone(),
+            revision: self.handle.revision.clone(),
+            invalidation: self.handle.invalidation.clone(),
+            stopping: self.handle.stopping.clone(),
+            worker: self.handle.worker.take(),
+            unconfirmed: None,
+        };
+        let mut runtime = RuntimeHandle::spawn(
+            Default::default(),
+            move |config| {
+                let mut runtime = Runtime::new(config);
+                runtime.state = initial;
+                runtime.set_headless_transport(Box::new(transport));
+                runtime
+            },
+            Runtime::headless_tick,
+            64,
+        )
+        .unwrap();
+        runtime.resume().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while runtime.busy() {
+            runtime.poll();
+            assert!(Instant::now() < deadline);
+            thread::yield_now();
+        }
+        assert!(runtime.take_notice().is_none());
+        assert_eq!(runtime.state.selected, selected);
+        self.step();
+        self.handle.stopping.store(true, Ordering::Release);
+        self.resume.send(Duration::ZERO).unwrap();
+        assert!(runtime.join_timeout(Duration::from_secs(3)));
+        self.state
+            .lock()
+            .unwrap()
+            .calls
+            .iter()
+            .rev()
+            .find_map(|call| match call {
+                Call::Start(
+                    _,
+                    Command::Init {
+                        publish,
+                        remembered,
+                        selected,
+                        ..
+                    },
+                ) => {
+                    assert!(selected.is_none());
+                    Some((*publish, remembered.clone()))
+                }
+                _ => None,
+            })
+            .unwrap()
+    }
+
     fn full(&self) {
         assert!(self.handle.link.request_profile());
         self.step();
@@ -570,6 +633,37 @@ fn native_stall_after_explicit_disconnect_never_republishes_or_restores_receiver
 }
 
 #[test]
+fn wake_restores_the_selected_receiver_by_identity() {
+    let mut h = Harness::new();
+    h.connected();
+    let (publish, remembered) = h.wake();
+    assert!(publish);
+    assert_eq!(remembered.unwrap().identity, ["physical:phone"]);
+}
+
+#[test]
+fn wake_during_discovery_keeps_the_pending_restore_target() {
+    let target = Target {
+        id: "phone".into(),
+        identity: vec!["physical:phone".into()],
+        ..Default::default()
+    };
+    let mut h = Harness::build_with_target(false, Some(target.clone()));
+    assert!(h.settle());
+    assert_eq!(h.wake(), (true, Some(target)));
+}
+
+#[test]
+fn wake_after_explicit_disconnect_keeps_advertising_paused() {
+    let mut h = Harness::new();
+    h.connected();
+    h.handle.disconnect().unwrap();
+    h.step();
+    assert!(h.snapshot().service_paused);
+    assert_eq!(h.wake(), (false, None));
+}
+
+#[test]
 fn replacement_retires_receipts_and_revokes_input_before_stop_then_starts_full() {
     let h = Harness::new();
     h.connected();
@@ -774,6 +868,43 @@ fn capture_exit_between_rearm_and_queue_drain_releases_the_held_modifier() {
         })
         .collect();
     assert_eq!(events, [ctrl, Event::ReleasePhysical]);
+}
+
+#[test]
+fn unsupported_mapping_profile_stays_on_media_until_explicit_retry() {
+    let h = Harness::new();
+    h.connected();
+    h.handle.link.set_mapping_profile(true);
+    h.step();
+    assert_eq!(h.snapshot().hid_profile, Profile::Full);
+    h.message(h.current(), Message::NativeProgress(1));
+    assert!(h.advance(Duration::from_secs(30)));
+    assert_eq!(h.snapshot().hid_profile, Profile::MediaOnly);
+    let fallback = h.current();
+    h.status(4, "phone", false);
+    assert_eq!(h.current(), fallback);
+    assert!(h.snapshot().ready);
+    h.handle.link.set_mapping_profile(false);
+    h.handle.invalidate();
+    h.step();
+    h.handle.link.set_mapping_profile(true);
+    h.status(5, "phone", false);
+    assert_eq!(h.current(), fallback);
+    assert!(h.snapshot().ready);
+    let mut receipt = h.send();
+    h.step();
+    h.message(
+        fallback,
+        Message::Reply {
+            id: h.media_id(),
+            result: Ok(()),
+        },
+    );
+    h.step();
+    assert!(receipt.try_recv().unwrap().is_ok());
+    assert!(h.handle.link.request_profile());
+    h.step();
+    assert_eq!(h.snapshot().hid_profile, Profile::Full);
 }
 
 #[test]

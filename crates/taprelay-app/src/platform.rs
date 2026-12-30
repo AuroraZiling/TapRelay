@@ -63,6 +63,9 @@ pub trait Transport {
     }
     fn refresh(&self) -> Result<()>;
     fn restart(&self) -> Result<u64>;
+    fn resume(&self) -> Result<u64> {
+        self.restart()
+    }
     fn select(&self, id: String) -> Result<u64>;
     fn pair(&self, _id: String) -> Result<()> {
         anyhow::bail!("Pairing handoff unavailable")

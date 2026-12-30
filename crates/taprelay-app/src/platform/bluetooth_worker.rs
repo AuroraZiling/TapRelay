@@ -33,6 +33,7 @@ enum Control {
     Pair(String),
     Refresh,
     Restart,
+    Resume,
     Send(QueuedCommand, oneshot::Sender<Result<(), BackendError>>),
 }
 
@@ -86,6 +87,7 @@ impl Handle {
             invalidation: invalidation.clone(),
             stopping: stopping.clone(),
             profile: Profile::MediaOnly,
+            mapping_fallback: false,
             publish: true,
             selected: None,
             remembered,
@@ -232,6 +234,9 @@ impl crate::platform::Transport for Handle {
     fn restart(&self) -> Result<u64> {
         self.change(Control::Restart)
     }
+    fn resume(&self) -> Result<u64> {
+        self.change(Control::Resume)
+    }
     fn select(&self, id: String) -> Result<u64> {
         self.change(Control::Select(Some(id)))
     }
@@ -307,6 +312,7 @@ struct Supervisor<E: Execution> {
     invalidation: Arc<AtomicU64>,
     stopping: Arc<AtomicBool>,
     profile: Profile,
+    mapping_fallback: bool,
     publish: bool,
     selected: Option<String>,
     remembered: Option<Target>,
@@ -376,6 +382,8 @@ impl<E: Execution> Supervisor<E> {
                     break;
                 }
                 if self.profile == Profile::Full {
+                    self.mapping_fallback =
+                        self.switching_since.is_some() && self.link.mapping_epoch() != 0;
                     self.link.disconnect();
                     self.link.fail(format!("Passthrough stopped: {error:#}"));
                     self.replace_worker(Profile::MediaOnly, self.publish)?;
@@ -649,8 +657,17 @@ impl<E: Execution> Supervisor<E> {
         Ok(())
     }
 
-    fn desired_profile(&self) -> Profile {
-        if self.publish && self.selected.is_some() && self.link.profile_requested() {
+    fn desired_profile(&mut self) -> Profile {
+        // Runtime reasserts enabled mappings on every tick. Retry a failed
+        // subscription only on a new capture request or receiver selection.
+        if self.link.capture_requested() {
+            self.mapping_fallback = false;
+        }
+        if self.publish
+            && self.selected.is_some()
+            && !self.mapping_fallback
+            && self.link.profile_requested()
+        {
             Profile::Full
         } else {
             Profile::MediaOnly
@@ -690,6 +707,7 @@ impl<E: Execution> Supervisor<E> {
         match command {
             Control::Select(selected) => {
                 self.link.end();
+                self.mapping_fallback = false;
                 self.remembered = None;
                 self.pairing = None;
                 self.selected = selected;
@@ -697,10 +715,16 @@ impl<E: Execution> Supervisor<E> {
             }
             Control::Restart => {
                 self.link.end();
+                self.mapping_fallback = false;
                 self.remembered = None;
                 self.pairing = None;
                 self.selected = None;
                 self.replace_worker(Profile::MediaOnly, true)?;
+            }
+            Control::Resume => {
+                self.link.end();
+                self.pairing = None;
+                self.replace_worker(Profile::MediaOnly, self.publish)?;
             }
             Control::Refresh => self.worker()?.send(Command::Refresh)?,
             Control::Pair(id) => {

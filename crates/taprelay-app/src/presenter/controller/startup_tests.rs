@@ -237,6 +237,22 @@ fn recovery_keeps_a_window_opened_for_startup_failure_visible() {
 }
 
 #[test]
+fn wake_does_not_leave_a_paused_receiver_in_recovery() {
+    let (mut app, _folder) = controller(Snapshot {
+        adapter: true,
+        peripheral: true,
+        service_paused: true,
+        ..Default::default()
+    });
+    app.passed = true;
+    app.recovering = true;
+    let mut ui = Presentation::default();
+    app.tick(&mut ui);
+    assert!(!app.recovering);
+    assert!(!ui.problem_busy);
+}
+
+#[test]
 fn initial_permission_sample_does_not_restart_bluetooth_unlike_a_later_grant() {
     use std::sync::{
         Arc,

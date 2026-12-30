@@ -11,6 +11,37 @@ impl Runtime {
         }
     }
 
+    pub(super) fn resume_bluetooth(&mut self) -> Result<()> {
+        if let Some(transport) = self
+            .transport
+            .as_ref()
+            .filter(|worker| !worker.is_finished())
+        {
+            self.required_generation = transport.resume()?;
+            self.reset_connection_state();
+            return Ok(());
+        }
+        if self.state.service_paused {
+            return Ok(());
+        }
+        self.startup_restore = self
+            .state
+            .selected_target()
+            .cloned()
+            .or_else(|| self.startup_restore.take())
+            .or_else(|| self.remembered_device.as_ref().map(Device::as_target));
+        self.start_bluetooth()
+    }
+
+    fn reset_connection_state(&mut self) {
+        self.state.ready = false;
+        self.state.service = false;
+        self.state.broadcasting = false;
+        self.state.last_error = None;
+        self.error = None;
+        self.invalidate(RouterReason::SessionChanged);
+    }
+
     pub(super) fn start_bluetooth_with(
         &mut self,
         create: impl FnOnce(Option<taprelay_core::state::Target>) -> Result<Box<dyn Transport>>,
@@ -20,13 +51,8 @@ impl Runtime {
             self.state.last_error = Some(error.to_string());
             return Err(error);
         }
-        self.state.ready = false;
-        self.state.service = false;
-        self.state.broadcasting = false;
         self.state.selected = None;
-        self.state.last_error = None;
-        self.error = None;
-        self.invalidate(RouterReason::SessionChanged);
+        self.reset_connection_state();
         if self
             .transport
             .as_ref()

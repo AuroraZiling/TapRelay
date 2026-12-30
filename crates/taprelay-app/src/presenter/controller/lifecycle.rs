@@ -149,7 +149,7 @@ impl Controller {
         // receiver page
         let passed = cfg!(target_os = "macos")
             || (state.adapter && state.peripheral && state.service && state.broadcasting);
-        if passed || state.last_error.is_some() {
+        if passed || state.service_paused || state.last_error.is_some() {
             self.recovering = false;
         }
         if !self.passed

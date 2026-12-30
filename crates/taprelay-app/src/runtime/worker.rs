@@ -702,11 +702,13 @@ impl RuntimeHandle {
             runtime.resume_bluetooth()?;
             if runtime.listening {
                 runtime.apply_binding_command(BindingCommand::CancelCapture)?;
-                runtime.set_listening(false)?;
-                runtime.set_listening(true)?;
+                runtime.apply_listening(false)?;
             }
-            Ok(())
+            runtime.restore_input()
         })
+    }
+    pub fn restore_input(&mut self) -> Result<()> {
+        self.update(Runtime::restore_input)
     }
     pub fn start_bluetooth(&mut self) -> Result<()> {
         self.update(move |r| r.start_bluetooth())

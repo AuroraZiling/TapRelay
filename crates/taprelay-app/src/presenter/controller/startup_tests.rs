@@ -253,7 +253,7 @@ fn wake_does_not_leave_a_paused_receiver_in_recovery() {
 }
 
 #[test]
-fn initial_permission_sample_does_not_restart_bluetooth_unlike_a_later_grant() {
+fn permission_grants_restore_input_without_restarting_bluetooth_or_overriding_pause() {
     use std::sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
@@ -323,6 +323,18 @@ fn initial_permission_sample_does_not_restart_bluetooth_unlike_a_later_grant() {
     assert_eq!(restarts.load(Ordering::SeqCst), 0);
 
     controller.last_input_permissions_ready = false;
+    controller.runtime.set_listening(false).unwrap();
+    controller.sync(&mut ui);
+    assert!(
+        !controller.last_input_permissions_ready,
+        "a busy runtime must not consume the grant"
+    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while controller.runtime.busy() {
+        controller.runtime.poll();
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
     controller.sync(&mut ui);
     assert!(controller.last_input_permissions_ready);
     assert!(controller.runtime.busy());
@@ -332,5 +344,8 @@ fn initial_permission_sample_does_not_restart_bluetooth_unlike_a_later_grant() {
         assert!(Instant::now() < deadline, "resume did not finish");
         std::thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(restarts.load(Ordering::SeqCst), 1);
+    assert!(!controller.runtime.listening);
+    assert_eq!(restarts.load(Ordering::SeqCst), 0);
+    controller.sync(&mut ui);
+    assert!(!controller.runtime.busy());
 }

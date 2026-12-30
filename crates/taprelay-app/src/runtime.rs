@@ -58,6 +58,7 @@ pub struct Runtime {
     pub delivered: u64,
     pub error: Option<String>,
     pub listening: bool,
+    listening_requested: bool,
     capture: Option<CaptureSession>,
     input: Option<Box<dyn InputSource>>,
     input_initialized: bool,
@@ -202,6 +203,7 @@ impl Runtime {
             delivered: 0,
             error: None,
             listening: false,
+            listening_requested: false,
             capture: None,
             input: None,
             input_initialized: false,
@@ -340,6 +342,19 @@ impl Runtime {
     }
 
     pub fn set_listening(&mut self, on: bool) -> Result<()> {
+        self.listening_requested = on;
+        self.apply_listening(on)
+    }
+
+    fn restore_input(&mut self) -> Result<()> {
+        if self.listening_requested {
+            self.apply_listening(true)
+        } else {
+            self.sync_input()
+        }
+    }
+
+    fn apply_listening(&mut self, on: bool) -> Result<()> {
         if on {
             self.ensure_input()?;
         }

@@ -90,16 +90,18 @@ impl Controller {
             (ui.input_permissions, ui.bluetooth_permission) = self.desktop.permission_status();
             ui.notification_permission = self.desktop.notification_permission();
             let ready = ui.input_permissions.ready();
-            if ready
-                && !self.last_input_permissions_ready
+            if !ready {
+                self.last_input_permissions_ready = false;
+            } else if !self.last_input_permissions_ready
                 && self.passed
-                && !self.runtime.state.input
-                && let Err(error) = self.runtime.resume()
+                && self.exit.is_none()
+                && !self.runtime.busy()
+                && !self.runtime.stopped()
             {
-                self.command_error(&error);
-            }
-            if !ready || self.passed {
-                self.last_input_permissions_ready = ready;
+                match self.runtime.restore_input() {
+                    Ok(()) => self.last_input_permissions_ready = true,
+                    Err(error) => self.command_error(&error),
+                }
             }
             ui.input_permissions_ready = ready;
         }

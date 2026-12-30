@@ -55,6 +55,44 @@ impl Transport for LinkedTransport {
 }
 
 #[test]
+fn recovery_restores_requested_listening_after_permission_loss_but_respects_pause() {
+    for (wake, pause) in [(true, false), (true, true), (false, false), (false, true)] {
+        let mut handle = worker::RuntimeHandle::spawn(
+            Config::default(),
+            move |config| {
+                let mut runtime = Runtime::new(config);
+                runtime.transport = Some(Box::new(FakeTransport));
+                runtime.headless_tick();
+                runtime.set_listening(true).unwrap();
+                runtime.input = Some(Box::new(FakeInput(Some("permission revoked"))));
+                runtime.tick_with_capture_context(true, false);
+                assert!(!runtime.listening);
+                if pause {
+                    runtime.set_listening(false).unwrap();
+                }
+                runtime.input = Some(Box::new(FakeInput(None)));
+                runtime
+            },
+            |_| {},
+            8,
+        )
+        .unwrap();
+        if wake {
+            handle.resume().unwrap();
+        } else {
+            handle.restore_input().unwrap();
+        }
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while handle.busy() {
+            handle.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(handle.listening, !pause);
+    }
+}
+
+#[test]
 fn mapping_profile_is_revoked_even_after_the_input_source_is_gone() {
     let (link, _receiver) = taprelay_core::passthrough::InputLink::channel(std::sync::Arc::new(
         std::sync::atomic::AtomicU64::new(1),

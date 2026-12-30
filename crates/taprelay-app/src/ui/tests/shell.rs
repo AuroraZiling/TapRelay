@@ -198,6 +198,76 @@ fn unmounting_an_active_output_control_releases_its_cancel_region() {
 }
 
 #[test]
+fn quitting_resolves_the_visible_mapping_then_the_background_group() {
+    let mut session = open();
+    session.settle();
+    session.app.press("id:0-2").unwrap();
+    session.settle();
+    session.app.press("id:group-create").unwrap();
+    session.app.press("id:0-1").unwrap();
+    session.settle();
+    session.app.press("id:custom-mappings").unwrap();
+    session.app.press("id:mapping-create").unwrap();
+    session.app.type_text("id:mapping-name", "Draft").unwrap();
+    session.app.quit_request().unwrap();
+    assert_eq!(
+        session.app.screen().matches("id:mapping-leave-dialog"),
+        Ok(true)
+    );
+    session.app.press("id:dialog-discard").unwrap();
+    assert_eq!(
+        session.app.screen().matches("id:group-leave-dialog"),
+        Ok(true)
+    );
+    session.app.press_key("escape").unwrap();
+    assert!(session.handle.read(|_, ui| ui.groups.editor_open));
+    session.app.quit_request().unwrap();
+    session.app.press("id:dialog-discard").unwrap();
+    wait_for_quit(&mut session.app);
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert!(saved.foreground_app_rules.groups.is_empty());
+    assert!(saved.custom_mappings.is_empty());
+}
+
+#[test]
+fn quit_request_waits_for_group_save_and_returns_to_the_draft_on_failure() {
+    let mut session = open();
+    session.settle();
+    session.app.press("id:0-2").unwrap();
+    session.settle();
+    session.app.press("id:group-create").unwrap();
+    session.app.clear("id:group-name").unwrap();
+    session.app.type_text("id:group-name", "Editors").unwrap();
+    session.app.press("id:nav-3").unwrap();
+    session.app.quit_request().unwrap();
+    session.app.press("id:dialog-cancel").unwrap();
+    assert!(!session.app.quit());
+    assert_eq!(
+        session.app.screen().input_text("id:group-name"),
+        Ok(Some("Editors"))
+    );
+
+    let broken = session.path().join("missing").join("config.json");
+    session.handle.update(false, move |c, _| c.path = broken);
+    session.app.quit_request().unwrap();
+    session.app.press("id:dialog-save").unwrap();
+    session.wait_until(|_, ui| !ui.groups.form_error.is_empty());
+    assert!(!session.app.quit());
+    assert_eq!(
+        session.app.screen().input_text("id:group-name"),
+        Ok(Some("Editors"))
+    );
+
+    let path = session.path().join("config.json");
+    session.handle.update(false, move |c, _| c.path = path);
+    session.app.quit_request().unwrap();
+    session.app.press("id:dialog-save").unwrap();
+    wait_for_quit(&mut session.app);
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert_eq!(saved.foreground_app_rules.groups["group-1"].name, "Editors");
+}
+
+#[test]
 fn quit_request_protects_unsaved_mapping_draft_across_keep_discard_and_save() {
     // 1. Keep editing preserves the draft and does not quit or alter disk.
     {

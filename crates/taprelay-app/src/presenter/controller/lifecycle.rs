@@ -85,7 +85,7 @@ impl Controller {
         self.fatal = Some(error);
         self.startup_pending = false;
         self.mapping_draft = None;
-        self.mapping_navigation = None;
+        self.pending_navigation = None;
         ui.mapping.leave_open = false;
         let _ = self.runtime.shutdown();
         self.exit = Some(ExitIntent::Quit);

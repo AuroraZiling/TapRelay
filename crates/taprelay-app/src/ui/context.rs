@@ -597,7 +597,9 @@ impl UiContext {
                 plan.scope_assignments = Some(current_scopes);
             }
             if had_error {
-                if matches!(cmd, UiCommand::Group("save", _)) && plan.ui.groups.editor_open {
+                if matches!(cmd, UiCommand::Group("save" | "save-leave", _))
+                    && plan.ui.groups.editor_open
+                {
                     plan.focus_targets.push("group-name-input".to_owned());
                 } else if matches!(cmd, UiCommand::Mapping("save" | "save-leave", _))
                     && plan.ui.mapping.editor

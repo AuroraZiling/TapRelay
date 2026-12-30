@@ -50,7 +50,7 @@ impl Controller {
         if icons_changed {
             ui.groups.icon_revision = ui.groups.icon_revision.wrapping_add(1);
         }
-        ui.groups.busy = self.runtime.edits_blocked() || self.runtime.stopped() || self.recording();
+        ui.groups.busy = self.editor_locked();
         let o = &self.runtime.config.options;
         let dark = match o.theme {
             ThemeSetting::System => self.system_theme,

@@ -84,22 +84,75 @@ impl Controller {
         Ok(())
     }
 
+    pub(super) fn group_leave(&mut self, ui: &mut Presentation, next: Action) -> Result<bool> {
+        let Some(draft) = &self.group_draft else {
+            return Ok(true);
+        };
+        if self.pending_group_rules.is_some() || ui.groups.leave_open {
+            return Ok(false);
+        }
+        let rules = &self.runtime.config.foreground_app_rules;
+        if draft
+            .id
+            .as_ref()
+            .and_then(|id| rules.groups.get(id))
+            .is_some_and(|saved| {
+                saved.name == ui.groups.selected_name.trim()
+                    && saved.foreground_apps == draft.group.foreground_apps
+            })
+        {
+            self.close_group_view(ui);
+            return Ok(true);
+        }
+        if self.recording() {
+            self.cancel_capture()?;
+        }
+        if self.hidden {
+            self.show_window(ui)?;
+        }
+        self.pending_navigation = Some((next, String::new()));
+        ui.mode = 2;
+        ui.page = 4;
+        ui.groups.leave_open = true;
+        Ok(false)
+    }
+
     pub fn group_command(
         &mut self,
         ui: &mut Presentation,
         command: &str,
         value: &str,
     ) -> Result<()> {
+        if ui.groups.leave_open {
+            match command {
+                "stay" => {
+                    ui.groups.leave_open = false;
+                    self.pending_navigation = None;
+                    return Ok(());
+                }
+                "discard" => {
+                    ui.groups.leave_open = false;
+                    self.close_group_view(ui);
+                    return self.continue_navigation(ui);
+                }
+                "save-leave" => {
+                    ui.groups.leave_open = false;
+                    let result = self.group_command(ui, "save", "");
+                    if result.is_err() {
+                        self.pending_navigation = None;
+                    }
+                    return result;
+                }
+                _ => return Ok(()),
+            }
+        }
         if command == "cancel" {
             if self.pending_group_rules.is_none() {
                 self.close_group_view(ui);
             }
             return Ok(());
         }
-        anyhow::ensure!(
-            !self.runtime.edits_blocked() && !self.recording(),
-            self.tr(keys::RUNTIME_BUSY)
-        );
+        anyhow::ensure!(!self.editor_locked(), self.tr(keys::RUNTIME_BUSY));
         let rules = &self.runtime.config.foreground_app_rules;
         match command {
             "create" | "edit" => {
@@ -298,7 +351,11 @@ impl Controller {
                 && self.runtime.config.foreground_app_rules == expected
             {
                 self.close_group_view(ui);
+                if let Err(error) = self.continue_navigation(ui) {
+                    self.command_error(&error);
+                }
             } else {
+                self.pending_navigation = None;
                 ui.groups.saving = false;
                 let message = self.tr(keys::COMMON_SAVE_FAILED);
                 if ui.groups.editor_open || ui.groups.confirming_delete {

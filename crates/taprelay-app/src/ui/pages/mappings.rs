@@ -1,7 +1,4 @@
-pub mod dialog;
 pub mod editor;
-
-pub use dialog::mapping_leave_dialog_modal;
 
 use crate::presenter::presentation::MappingRow;
 use taprelay_ui::{

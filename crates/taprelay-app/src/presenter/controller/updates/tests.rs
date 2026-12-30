@@ -32,6 +32,26 @@ fn checks_after_startup_delay_and_again_after_24_hours_without_downloading() {
 }
 
 #[test]
+fn portable_download_keeps_the_group_and_installation_cannot_open_another_editor() {
+    let (mut app, _folder) = controller(ready());
+    app.passed = true;
+    let mut ui = Presentation::default();
+    app.group_command(&mut ui, "create", "").unwrap();
+    app.offer_update_for_test(&mut ui, Target::for_test("2.3.4", true), None, true);
+    app.action(&mut ui, Action::AcceptUpdate, "").unwrap();
+    assert_eq!(app.updates.offline.as_ref().unwrap().opened.len(), 1);
+    assert!(ui.groups.editor_open);
+    app.group_command(&mut ui, "cancel", "").unwrap();
+
+    app.offer_update_for_test(&mut ui, Target::for_test("2.3.4", false), None, true);
+    app.action(&mut ui, Action::AcceptUpdate, "").unwrap();
+    assert!(ui.update_status.committing());
+    assert!(app.group_command(&mut ui, "create", "").is_err());
+    assert!(app.mapping_command(&mut ui, "create", "").is_err());
+    assert!(app.group_draft.is_none() && app.mapping_draft.is_none());
+}
+
+#[test]
 fn disabled_automatic_checks_do_not_run_but_manual_check_can_open_the_exact_portable_zip() {
     let (mut app, _folder) = controller(ready());
     app.passed = true;
@@ -117,6 +137,55 @@ fn release_notes_open_routes_through_desktop_proxy_dispatcher() {
     app.updates.offline = None;
     app.action(&mut ui, Action::UpdateReleaseNotes, "").unwrap();
     assert_eq!(rx.try_iter().count(), 1);
+}
+
+#[cfg(windows)]
+#[test]
+fn confirmed_update_owns_exit_until_the_operation_finishes() {
+    let (mut app, _folder) = controller(ready());
+    app.passed = true;
+    app.runtime.config.options.close_to_tray = false;
+    let mut ui = Presentation::default();
+    let (tx, rx) = mpsc::channel();
+    app.enqueue_confirmed_update_check_for_test(rx);
+    app.resume_confirmed_update("v2.3.4");
+    for action in [Action::Close, Action::Quit] {
+        app.action(&mut ui, action, "").unwrap();
+        assert!(app.exit.is_none());
+    }
+    let (download, rx) = mpsc::channel();
+    app.enqueue_update_download_for_test(rx);
+    tx.send(Ok(Check::Available(Target::for_test("2.3.4", false))))
+        .unwrap();
+    app.poll_updates(Instant::now());
+    assert!(matches!(app.updates.status, UpdateStatus::Downloading(_)));
+    app.action(&mut ui, Action::Quit, "").unwrap();
+    assert!(app.exit.is_none());
+    download.send(Err(anyhow!("offline"))).unwrap();
+    app.poll_updates(Instant::now());
+    app.action(&mut ui, Action::Quit, "").unwrap();
+    assert!(app.exit.is_some());
+}
+
+#[cfg(windows)]
+#[test]
+fn elevated_update_waits_for_draft_resolution_before_user_handoff() {
+    let (mut app, _folder) = controller(ready());
+    app.passed = true;
+    app.status.elevated = true;
+    let mut ui = Presentation::default();
+    app.group_command(&mut ui, "create", "").unwrap();
+    app.action(&mut ui, Action::Navigate, "3").unwrap();
+    app.offer_update_for_test(&mut ui, Target::for_test("2.3.4", false), None, true);
+    app.action(&mut ui, Action::AcceptUpdate, "").unwrap();
+    assert_eq!(ui.update_status, UpdateStatus::Available);
+    assert!(app.exit.is_none());
+    app.group_command(&mut ui, "discard", "").unwrap();
+    assert_eq!(ui.update_status, UpdateStatus::Applying);
+    assert!(matches!(
+        app.exit,
+        Some(super::super::ExitIntent::ApplyUpdate(_))
+    ));
 }
 
 #[cfg(windows)]

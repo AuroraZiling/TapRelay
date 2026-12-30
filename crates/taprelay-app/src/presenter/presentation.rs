@@ -136,6 +136,7 @@ pub struct Groups {
     pub form_error: String,
     pub deletion_warning: String,
     pub confirming_delete: bool,
+    pub leave_open: bool,
     pub choosing_running: bool,
     pub focus_request: i32,
 }

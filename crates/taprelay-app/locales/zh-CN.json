@@ -107,6 +107,7 @@
   "groups.conflict": "生效范围重叠的功能使用了相同快捷键",
   "groups.count": "%{count} 个应用",
   "groups.default_name": "新建应用组",
+  "groups.save_changes": "保存对这个应用组的修改？",
   "groups.delete": "删除应用组",
   "groups.delete_confirm": "删除并更改范围",
   "groups.delete_warning": "快捷键会保留，生效范围将变为：",

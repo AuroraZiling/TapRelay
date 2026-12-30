@@ -107,6 +107,15 @@ impl Updates {
         self.status.committing()
     }
 
+    pub(super) fn requires_restart(&self) -> bool {
+        self.dialog
+            && (self
+                .target
+                .as_ref()
+                .is_some_and(|target| target.portable_url().is_none())
+                || self.confirmed_tag().is_some())
+    }
+
     #[cfg(windows)]
     pub(super) fn blocks_elevation(&self) -> bool {
         self.status.blocks_elevation(self.dialog)

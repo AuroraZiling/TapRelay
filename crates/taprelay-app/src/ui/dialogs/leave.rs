@@ -1,10 +1,18 @@
 use taprelay_ui::{Button, IconName, ModalCard, nsh_core::prelude::*};
 
-use crate::ui::context::{UiCommand, UiContext};
+use crate::ui::context::{Editor, UiCommand, UiContext};
 
-pub fn mapping_leave_dialog_modal(ctx: &UiContext) -> ModalCard {
+pub(super) fn modal(ctx: &UiContext, editor: Editor) -> ModalCard {
     let ui = ctx.ui;
-    let saving = computed(move || ui.with(|p| p.mapping.saving));
+    let saving = computed(move || ui.with(|p| p.mapping.saving || p.groups.saving));
+    let (id, title) = match editor {
+        Editor::Mapping => ("mapping-leave-dialog", "mappings.save_changes"),
+        Editor::Group => ("group-leave-dialog", "groups.save_changes"),
+    };
+    let command = move |action| match editor {
+        Editor::Mapping => UiCommand::Mapping(action, String::new()),
+        Editor::Group => UiCommand::Group(action, String::new()),
+    };
 
     let ctx_keep_lbl = ctx.clone();
     let keep_label = computed(move || SharedString::from(ctx_keep_lbl.tr("common.keep_editing")));
@@ -15,7 +23,7 @@ pub fn mapping_leave_dialog_modal(ctx: &UiContext) -> ModalCard {
         .optional_accessibility_label(move || Some(keep_label.get()))
         .disabled(saving)
         .on_press(move || {
-            ctx_keep.dispatch(UiCommand::Mapping("stay", String::new()));
+            ctx_keep.dispatch(command("stay"));
         });
 
     let ctx_discard_lbl = ctx.clone();
@@ -28,7 +36,7 @@ pub fn mapping_leave_dialog_modal(ctx: &UiContext) -> ModalCard {
         .optional_accessibility_label(move || Some(discard_label.get()))
         .disabled(saving)
         .on_press(move || {
-            ctx_discard.dispatch(UiCommand::Mapping("discard", String::new()));
+            ctx_discard.dispatch(command("discard"));
         });
 
     let ctx_save_lbl = ctx.clone();
@@ -41,7 +49,7 @@ pub fn mapping_leave_dialog_modal(ctx: &UiContext) -> ModalCard {
         .optional_accessibility_label(move || Some(save_label.get()))
         .disabled(saving)
         .on_press(move || {
-            ctx_save.dispatch(UiCommand::Mapping("save-leave", String::new()));
+            ctx_save.dispatch(command("save-leave"));
         });
 
     let footer = view()
@@ -57,13 +65,13 @@ pub fn mapping_leave_dialog_modal(ctx: &UiContext) -> ModalCard {
     let ctx_esc = ctx.clone();
 
     ModalCard::new()
-        .test_id("mapping-leave-dialog")
+        .test_id(id)
         .width(rems(28.0))
-        .title(move || SharedString::from(ctx_title.tr("mappings.save_changes")))
+        .title(move || SharedString::from(ctx_title.tr(title)))
         .close_on_escape(move || !saving.get())
         .close_on_backdrop_press(false)
         .on_cancel(move || {
-            ctx_esc.dispatch(UiCommand::Mapping("stay", String::new()));
+            ctx_esc.dispatch(command("stay"));
         })
         .footer(footer)
 }

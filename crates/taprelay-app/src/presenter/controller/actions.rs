@@ -6,6 +6,14 @@ impl Controller {
         self.runtime.capture().is_some()
     }
 
+    pub(super) fn editor_locked(&self) -> bool {
+        self.exit.is_some()
+            || self.updates.committing()
+            || self.runtime.edits_blocked()
+            || self.recording()
+            || self.runtime.stopped()
+    }
+
     pub fn cancel_capture(&mut self) -> Result<()> {
         self.runtime
             .apply_binding_command(BindingCommand::CancelCapture)
@@ -30,6 +38,12 @@ impl Controller {
             return Ok(());
         }
         if self.exit.is_some() && !matches!(name, Action::Show) {
+            return Ok(());
+        }
+        if name == Action::Quit && self.updates.committing() {
+            if self.hidden {
+                self.show_window(ui)?;
+            }
             return Ok(());
         }
         #[cfg(windows)]
@@ -64,18 +78,24 @@ impl Controller {
         {
             return Ok(());
         }
-        if self.mapping_draft.is_some()
-            && matches!(
+        let ends_session = name == Action::Quit
+            || (cfg!(windows) && name == Action::Elevate)
+            || (name == Action::AcceptUpdate && self.updates.requires_restart());
+        if (ends_session
+            || matches!(
                 name,
                 Action::Navigate
                     | Action::EditMapping
                     | Action::Close
-                    | Action::Quit
                     | Action::Wizard
                     | Action::Elevate
-            )
+            ))
+            && self.mapping_draft.is_some()
             && !self.mapping_leave(ui, Some((name, value.to_owned())))?
         {
+            return Ok(());
+        }
+        if ends_session && !self.group_leave(ui, name)? {
             return Ok(());
         }
         match name {
@@ -341,6 +361,13 @@ impl Controller {
         }
         self.sync(ui);
         self.save_config();
+        Ok(())
+    }
+
+    pub(super) fn continue_navigation(&mut self, ui: &mut Presentation) -> Result<()> {
+        if let Some((action, value)) = self.pending_navigation.take() {
+            self.action(ui, action, &value)?;
+        }
         Ok(())
     }
 }

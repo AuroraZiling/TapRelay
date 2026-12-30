@@ -107,6 +107,7 @@
   "groups.conflict": "Overlapping application scopes use the same shortcut. Adjust these functions first",
   "groups.count": "Apps: %{count}",
   "groups.default_name": "New group",
+  "groups.save_changes": "Save changes to this app group?",
   "groups.delete": "Delete group",
   "groups.delete_confirm": "Delete and change scopes",
   "groups.delete_warning": "Your shortcuts will be kept. Their new scopes will be:",

@@ -56,7 +56,7 @@ impl Controller {
             self.cancel_capture()?;
         }
         if self.mapping_dirty(ui) {
-            self.mapping_navigation = next;
+            self.pending_navigation = next;
             ui.mapping.leave_open = true;
             if self.hidden {
                 self.show_window(ui)?;
@@ -79,10 +79,7 @@ impl Controller {
 
     fn mapping_finish_leave(&mut self, ui: &mut Presentation) -> Result<()> {
         self.mapping_close_editor(ui);
-        if let Some((action, value)) = self.mapping_navigation.take() {
-            self.action(ui, action, &value)?;
-        }
-        Ok(())
+        self.continue_navigation(ui)
     }
 
     pub fn mapping_command(
@@ -98,7 +95,7 @@ impl Controller {
             }
             "stay" => {
                 ui.mapping.leave_open = false;
-                self.mapping_navigation = None;
+                self.pending_navigation = None;
                 return Ok(());
             }
             "discard" => {
@@ -115,10 +112,7 @@ impl Controller {
             }
             _ => {}
         }
-        anyhow::ensure!(
-            !self.runtime.edits_blocked() && !self.recording() && !self.runtime.stopped(),
-            self.tr(keys::RUNTIME_BUSY)
-        );
+        anyhow::ensure!(!self.editor_locked(), self.tr(keys::RUNTIME_BUSY));
         self.mapping_pull(ui);
         ui.mapping.error = "".into();
         match command {
@@ -254,7 +248,7 @@ impl Controller {
                 if let Err(error) = self.validate_mappings(&candidate) {
                     if command == "save-leave" {
                         ui.mapping.leave_open = false;
-                        self.mapping_navigation = None;
+                        self.pending_navigation = None;
                     }
                     return Err(error);
                 }
@@ -375,7 +369,7 @@ impl Controller {
             } else {
                 ui.mapping.saving = false;
                 ui.mapping.error = self.tr(keys::COMMON_SAVE_FAILED);
-                self.mapping_navigation = None;
+                self.pending_navigation = None;
             }
         }
         if let Some((serial, output, slot, shortcut)) = self.runtime.custom_capture_result.clone()
@@ -399,8 +393,7 @@ impl Controller {
                 self.sync_mapping_draft(ui);
             }
         }
-        ui.mapping.busy =
-            self.runtime.edits_blocked() || self.runtime.stopped() || self.recording();
+        ui.mapping.busy = self.editor_locked();
         let capture = self
             .runtime
             .capture()

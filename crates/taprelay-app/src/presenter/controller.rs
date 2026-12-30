@@ -332,11 +332,17 @@ impl Controller {
         {
             return;
         }
+        let bindings_changed = self.runtime.take_bindings_changed();
+        if let Some((revision, device)) = self.runtime.take_saved_bindings() {
+            self.last_remembered_device = device;
+            self.save_pending |= revision != self.runtime.bindings_revision;
+        } else {
+            self.save_pending |= bindings_changed;
+        }
         if self.last_remembered_device != self.runtime.config.remembered_device {
             self.last_remembered_device = self.runtime.config.remembered_device.clone();
             self.save_pending = true;
         }
-        self.save_pending |= self.runtime.take_bindings_changed();
         if std::mem::take(&mut self.save_pending)
             && let Err(e) = self.runtime.config.save(&self.path)
         {

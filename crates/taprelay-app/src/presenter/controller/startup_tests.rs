@@ -349,3 +349,96 @@ fn permission_grants_restore_input_without_restarting_bluetooth_or_overriding_pa
     controller.sync(&mut ui);
     assert!(!controller.runtime.busy());
 }
+
+#[test]
+fn worker_config_saves_do_not_trigger_a_second_write_but_later_edits_persist() {
+    use taprelay_core::{
+        foreground_app::ForegroundAppGroup,
+        function::Shortcut,
+        mapping::{CustomMapping, MappingOutput},
+    };
+
+    fn wait_for_worker(controller: &mut Controller) {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while controller.runtime.busy() {
+            controller.runtime.poll();
+            assert!(Instant::now() < deadline, "worker did not finish");
+            std::thread::yield_now();
+        }
+        assert!(controller.runtime.take_notice().is_none());
+    }
+
+    fn finish_save(controller: &mut Controller) {
+        wait_for_worker(controller);
+        let mut marked = std::fs::read(&controller.path).unwrap();
+        marked.push(b' ');
+        std::fs::write(&controller.path, &marked).unwrap();
+        controller.save_config();
+        assert!(
+            std::fs::read(&controller.path).unwrap() == marked,
+            "the presenter rewrote the worker's saved configuration"
+        );
+    }
+
+    let (mut controller, _folder) = controller(ready());
+    let path = controller.path.clone();
+    let mut rules = controller.runtime.config.foreground_app_rules.clone();
+    rules.groups.insert(
+        "games".into(),
+        ForegroundAppGroup {
+            name: "Games".into(),
+            foreground_apps: vec![],
+        },
+    );
+    controller
+        .runtime
+        .set_foreground_app_rules(rules, &path)
+        .unwrap();
+    finish_save(&mut controller);
+
+    let toggle = |enabled| BindingCommand::SetFunctionEnabled {
+        id: FunctionId::MediaMute,
+        enabled,
+    };
+    controller
+        .runtime
+        .apply_binding_command(toggle(true))
+        .unwrap();
+    controller
+        .runtime
+        .set_function_scope(FunctionId::MediaMute, ["games".into()].into(), &path)
+        .unwrap();
+    finish_save(&mut controller);
+    assert!(Config::load(&path).unwrap().functions[&FunctionId::MediaMute].enabled);
+
+    let mapping = CustomMapping {
+        id: 1,
+        name: "Zoom".into(),
+        enabled: true,
+        shortcuts: vec![Shortcut::keyboard(Default::default(), 0x77)],
+        output: MappingOutput::Keyboard {
+            usage: 5,
+            modifiers: 0,
+        },
+        groups: Default::default(),
+    };
+    controller
+        .runtime
+        .set_custom_mappings(vec![mapping], &path)
+        .unwrap();
+    finish_save(&mut controller);
+
+    controller
+        .runtime
+        .set_function_scope(FunctionId::MediaMute, Default::default(), &path)
+        .unwrap();
+    controller
+        .runtime
+        .apply_binding_command(toggle(false))
+        .unwrap();
+    wait_for_worker(&mut controller);
+    controller.save_config();
+    let saved = Config::load(&path).unwrap();
+    assert!(!saved.functions[&FunctionId::MediaMute].enabled);
+    assert_eq!(saved.custom_mappings.len(), 1);
+}

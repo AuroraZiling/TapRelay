@@ -124,6 +124,7 @@ pub struct RuntimeHandle {
     pub config: Config,
     view: View,
     bindings_changed: bool,
+    saved_bindings: Option<(u64, Option<Device>)>,
     rules_saved: Option<bool>,
     cancel_rect: SharedCancelRect,
     window_keys: Vec<InputEvent>,
@@ -264,6 +265,7 @@ impl RuntimeHandle {
             config,
             view,
             bindings_changed: false,
+            saved_bindings: None,
             rules_saved: None,
             cancel_rect,
             window_keys: vec![],
@@ -363,17 +365,17 @@ impl RuntimeHandle {
         loop {
             match self.responses.try_recv() {
                 Ok(Response::Completed { id, view, result }) => {
-                    if self
-                        .pending
-                        .get(&id)
-                        .is_some_and(|pending| pending.kind == Kind::SaveMappings)
-                    {
-                        self.mappings_saved = Some(result.is_ok());
-                    }
-                    if self.pending.remove(&id).is_some_and(|pending| {
-                        matches!(pending.kind, Kind::SaveRules | Kind::SaveScope(_))
-                    }) {
-                        self.rules_saved = Some(result.is_ok());
+                    let saved = match self.pending.remove(&id).map(|pending| pending.kind) {
+                        Some(Kind::SaveMappings) => Some(&mut self.mappings_saved),
+                        Some(Kind::SaveRules | Kind::SaveScope(_)) => Some(&mut self.rules_saved),
+                        _ => None,
+                    };
+                    if let Some(saved) = saved {
+                        *saved = Some(result.is_ok());
+                        if result.is_ok() {
+                            self.saved_bindings =
+                                Some((view.bindings_revision, view.remembered_device.clone()));
+                        }
                     }
                     self.apply(view);
                     if let Err(error) = result {
@@ -481,6 +483,9 @@ impl RuntimeHandle {
     }
     pub fn take_bindings_changed(&mut self) -> bool {
         std::mem::take(&mut self.bindings_changed)
+    }
+    pub(crate) fn take_saved_bindings(&mut self) -> Option<(u64, Option<Device>)> {
+        self.saved_bindings.take()
     }
     pub fn set_capture_cancel_rect(&self, rect: Option<CaptureCancelRect>) {
         *self.cancel_rect.lock().unwrap_or_else(|e| e.into_inner()) =

@@ -61,11 +61,6 @@ fn renders_every_page_in_both_languages_in_a_compact_window() {
         .dispatch(UiCommand::Group("create", String::new()));
     session.pump();
     assert_eq!(session.app.screen().matches("id:group-name"), Ok(true));
-
-    session
-        .handle
-        .dispatch(UiCommand::Group("cancel", String::new()));
-    session.pump();
     assert_eq!(session.app.screen().matches("id:group-create"), Ok(true));
 
     for (step, landmark) in [

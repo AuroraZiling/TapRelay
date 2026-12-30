@@ -153,13 +153,20 @@ impl Controller {
                 self.exit = Some(ExitIntent::Quit);
             }
             Action::Navigate => {
+                let target = action::page(value)?.clamp(0, 4);
+                if ui.page == 4 && target != 4 {
+                    let _ = self.flush_pending_rename(ui, false);
+                }
                 if !self.runtime.stopped() {
                     self.cancel_capture()?;
                 }
                 ui.mapping.open = false;
-                ui.page = action::page(value)?.clamp(0, 4);
+                ui.page = target;
                 ui.groups.error = "".into();
                 ui.groups.confirming_delete = false;
+                if target == 4 {
+                    self.ensure_group_selected(ui);
+                }
             }
             Action::Listen => {
                 self.runtime.set_listening(!self.runtime.listening)?;

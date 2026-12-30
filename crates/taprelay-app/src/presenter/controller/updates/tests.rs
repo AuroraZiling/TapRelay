@@ -41,14 +41,18 @@ fn portable_download_keeps_the_group_and_installation_cannot_open_another_editor
     app.action(&mut ui, Action::AcceptUpdate, "").unwrap();
     assert_eq!(app.updates.offline.as_ref().unwrap().opened.len(), 1);
     assert!(ui.groups.editor_open);
-    app.group_command(&mut ui, "cancel", "").unwrap();
+    while app.pending_group_rules.is_some() {
+        app.runtime.poll();
+        app.sync_group_operation(&mut ui);
+        std::thread::sleep(Duration::from_millis(1));
+    }
 
     app.offer_update_for_test(&mut ui, Target::for_test("2.3.4", false), None, true);
     app.action(&mut ui, Action::AcceptUpdate, "").unwrap();
     assert!(ui.update_status.committing());
     assert!(app.group_command(&mut ui, "create", "").is_err());
     assert!(app.mapping_command(&mut ui, "create", "").is_err());
-    assert!(app.group_draft.is_none() && app.mapping_draft.is_none());
+    assert!(app.pending_group_rules.is_none() && app.mapping_draft.is_none());
 }
 
 #[test]
@@ -169,7 +173,7 @@ fn confirmed_update_owns_exit_until_the_operation_finishes() {
 
 #[cfg(windows)]
 #[test]
-fn elevated_update_waits_for_draft_resolution_before_user_handoff() {
+fn elevated_update_waits_for_group_save_before_user_handoff() {
     let (mut app, _folder) = controller(ready());
     app.passed = true;
     app.status.elevated = true;
@@ -180,7 +184,13 @@ fn elevated_update_waits_for_draft_resolution_before_user_handoff() {
     app.action(&mut ui, Action::AcceptUpdate, "").unwrap();
     assert_eq!(ui.update_status, UpdateStatus::Available);
     assert!(app.exit.is_none());
-    app.group_command(&mut ui, "discard", "").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while app.pending_group_rules.is_some() {
+        assert!(Instant::now() < deadline, "group save did not complete");
+        app.runtime.poll();
+        app.sync_group_operation(&mut ui);
+        std::thread::sleep(Duration::from_millis(1));
+    }
     assert_eq!(ui.update_status, UpdateStatus::Applying);
     assert!(matches!(
         app.exit,

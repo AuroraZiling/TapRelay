@@ -8,15 +8,145 @@ pub use draft::GroupDraft;
 pub use icons::IconCache;
 
 impl Controller {
-    pub fn save_foreground_app_rules(
+    pub(super) fn latest_group_rules(&self) -> &ForegroundAppRules {
+        self.queued_group_rules
+            .as_ref()
+            .or(self.pending_group_rules.as_ref())
+            .unwrap_or(&self.runtime.config.foreground_app_rules)
+    }
+
+    pub(super) fn group_edits_locked(&self) -> bool {
+        self.exit.is_some()
+            || self.updates.committing()
+            || self.recording()
+            || self.runtime.stopped()
+            || self.runtime.non_rule_edits_blocked()
+    }
+
+    fn commit_group_rules(
         &mut self,
         ui: &mut Presentation,
-        rules: ForegroundAppRules,
+        candidate: ForegroundAppRules,
+        direct_delete: bool,
     ) -> Result<()> {
-        self.validate_foreground_app_rules(&rules)?;
-        self.runtime.set_foreground_app_rules(rules, &self.path)?;
-        ui.groups.error = "".into();
+        self.validate_foreground_app_rules(&candidate)?;
+        if self.pending_group_rules.is_some() {
+            self.queued_group_rules = Some(candidate);
+            if direct_delete {
+                self.direct_group_delete_pending = true;
+            }
+        } else {
+            self.runtime
+                .set_foreground_app_rules(candidate.clone(), &self.path)?;
+            self.pending_group_rules = Some(candidate);
+            self.direct_group_delete_pending = direct_delete;
+        }
+        ui.groups.saving = true;
+        ui.groups.error.clear();
+        ui.groups.form_error.clear();
+        self.sync_foreground_app_groups(ui);
+        self.sync_selected_group_state(ui);
         Ok(())
+    }
+
+    pub(super) fn ensure_group_selected(&mut self, ui: &mut Presentation) {
+        let next = self
+            .latest_group_rules()
+            .groups
+            .iter()
+            .next()
+            .map(|(id, group)| (id.clone(), group.name.clone()));
+        match next {
+            None => {
+                ui.groups.selected_id.clear();
+                ui.groups.selected_name.clear();
+                ui.groups.foreground_apps.clear();
+                ui.groups.running.clear();
+                ui.groups.editor_open = false;
+                ui.groups.choosing_running = false;
+            }
+            Some((first_id, first_name)) => {
+                if ui.groups.selected_id.is_empty()
+                    || !self
+                        .latest_group_rules()
+                        .groups
+                        .contains_key(&ui.groups.selected_id)
+                {
+                    ui.groups.selected_id = first_id;
+                    ui.groups.selected_name = first_name;
+                    ui.groups.choosing_running = false;
+                }
+                ui.groups.editor_open = true;
+                self.sync_selected_group_state(ui);
+            }
+        }
+    }
+
+    fn sync_selected_group_state(&self, ui: &mut Presentation) {
+        ui.groups.foreground_apps = self
+            .latest_group_rules()
+            .groups
+            .get(&ui.groups.selected_id)
+            .map(|group| {
+                group
+                    .foreground_apps
+                    .iter()
+                    .cloned()
+                    .map(foreground_app_row)
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+
+    pub(super) fn flush_pending_rename(
+        &mut self,
+        ui: &mut Presentation,
+        strict: bool,
+    ) -> Result<()> {
+        if ui.groups.selected_id.is_empty() {
+            return Ok(());
+        }
+        let Some(saved_name) = self
+            .latest_group_rules()
+            .groups
+            .get(&ui.groups.selected_id)
+            .map(|g| g.name.clone())
+        else {
+            return Ok(());
+        };
+        let trimmed = ui.groups.selected_name.trim().to_owned();
+        if trimmed == saved_name {
+            ui.groups.selected_name = trimmed;
+            ui.groups.form_error.clear();
+            return Ok(());
+        }
+        if trimmed.is_empty() {
+            if strict {
+                bail!(self.tr(keys::GROUPS_NAME_REQUIRED));
+            }
+            ui.groups.selected_name = saved_name;
+            ui.groups.form_error.clear();
+            return Ok(());
+        }
+        let mut candidate = self.latest_group_rules().clone();
+        if let Some(group) = candidate.groups.get_mut(&ui.groups.selected_id) {
+            group.name = trimmed.clone();
+        }
+        match self.commit_group_rules(ui, candidate, false) {
+            Ok(()) => {
+                ui.groups.selected_name = trimmed;
+                Ok(())
+            }
+            Err(err) => {
+                if strict {
+                    Err(err)
+                } else {
+                    ui.groups.selected_name = saved_name;
+                    ui.groups.form_error.clear();
+                    Ok(())
+                }
+            }
+        }
     }
 
     pub fn save_function_scope(
@@ -85,36 +215,12 @@ impl Controller {
     }
 
     pub(super) fn group_leave(&mut self, ui: &mut Presentation, next: Action) -> Result<bool> {
-        let Some(draft) = &self.group_draft else {
-            return Ok(true);
-        };
-        if self.pending_group_rules.is_some() || ui.groups.leave_open {
+        let _ = self.flush_pending_rename(ui, false);
+        if self.pending_group_rules.is_some() {
+            self.pending_navigation = Some((next, String::new()));
             return Ok(false);
         }
-        let rules = &self.runtime.config.foreground_app_rules;
-        if draft
-            .id
-            .as_ref()
-            .and_then(|id| rules.groups.get(id))
-            .is_some_and(|saved| {
-                saved.name == ui.groups.selected_name.trim()
-                    && saved.foreground_apps == draft.group.foreground_apps
-            })
-        {
-            self.close_group_view(ui);
-            return Ok(true);
-        }
-        if self.recording() {
-            self.cancel_capture()?;
-        }
-        if self.hidden {
-            self.show_window(ui)?;
-        }
-        self.pending_navigation = Some((next, String::new()));
-        ui.mode = 2;
-        ui.page = 4;
-        ui.groups.leave_open = true;
-        Ok(false)
+        Ok(true)
     }
 
     pub fn group_command(
@@ -123,74 +229,80 @@ impl Controller {
         command: &str,
         value: &str,
     ) -> Result<()> {
-        if ui.groups.leave_open {
-            match command {
-                "stay" => {
-                    ui.groups.leave_open = false;
-                    self.pending_navigation = None;
-                    return Ok(());
-                }
-                "discard" => {
-                    ui.groups.leave_open = false;
-                    self.close_group_view(ui);
-                    return self.continue_navigation(ui);
-                }
-                "save-leave" => {
-                    ui.groups.leave_open = false;
-                    let result = self.group_command(ui, "save", "");
-                    if result.is_err() {
-                        self.pending_navigation = None;
-                    }
-                    return result;
-                }
-                _ => return Ok(()),
-            }
-        }
         if command == "cancel" {
-            if self.pending_group_rules.is_none() {
-                self.close_group_view(ui);
+            if ui.groups.confirming_delete {
+                ui.groups.confirming_delete = false;
+                ui.groups.delete_target_id.clear();
+                ui.groups.form_error.clear();
             }
             return Ok(());
         }
-        anyhow::ensure!(!self.editor_locked(), self.tr(keys::RUNTIME_BUSY));
-        let rules = &self.runtime.config.foreground_app_rules;
+        anyhow::ensure!(!self.group_edits_locked(), self.tr(keys::RUNTIME_BUSY));
         match command {
-            "create" | "edit" => {
-                self.foreground_app_icons.borrow_mut().refresh();
-                #[cfg(target_os = "macos")]
-                if command == "edit" {
-                    self.running_app_paths()?;
+            "select" | "edit" => {
+                if value == ui.groups.selected_id && ui.groups.editor_open {
+                    return Ok(());
                 }
-                let draft = if command == "create" {
-                    GroupDraft::new(rules, &self.tr(keys::GROUPS_DEFAULT_NAME))
-                } else {
-                    GroupDraft::edit(rules, value).context(self.tr(keys::GROUPS_INVALID))?
-                };
-                ui.groups.selected_id = draft.id.clone().unwrap_or_default();
-                ui.groups.selected_name = draft.group.name.clone();
-                self.group_draft = Some(draft);
-                self.sync_group_draft(ui);
-                self.open_group_view(ui, false);
-                if command == "create" {
-                    ui.groups.running = Vec::new();
-                    ui.groups.choosing_running = true;
-                    self.group_command(ui, "running", "")?;
-                }
-            }
-            "save" => {
-                let name = ui.groups.selected_name.clone();
-                anyhow::ensure!(!name.trim().is_empty(), self.tr(keys::GROUPS_NAME_REQUIRED));
-                let draft = self
-                    .group_draft
-                    .as_ref()
+                self.flush_pending_rename(ui, false)?;
+                let name = self
+                    .latest_group_rules()
+                    .groups
+                    .get(value)
+                    .map(|g| g.name.clone())
                     .context(self.tr(keys::GROUPS_INVALID))?;
-                let candidate = draft.candidate(rules, &name);
-                self.save_foreground_app_rules(ui, candidate.clone())?;
-                self.pending_group_rules = Some(candidate);
-                ui.groups.saving = true;
-                ui.groups.form_error = "".into();
+                self.foreground_app_icons.borrow_mut().refresh();
+                ui.groups.selected_id = value.to_owned();
+                ui.groups.selected_name = name;
+                ui.groups.editor_open = true;
+                ui.groups.choosing_running = false;
+                ui.groups.confirming_delete = false;
+                ui.groups.delete_target_id.clear();
+                ui.groups.error.clear();
+                ui.groups.form_error.clear();
+                self.sync_selected_group_state(ui);
+            }
+            "create" => {
+                self.flush_pending_rename(ui, false)?;
+                self.foreground_app_icons.borrow_mut().refresh();
+                let prev_keys: BTreeSet<String> =
+                    self.latest_group_rules().groups.keys().cloned().collect();
+                let draft = GroupDraft::new(
+                    self.latest_group_rules(),
+                    &self.tr(keys::GROUPS_DEFAULT_NAME),
+                );
+                let candidate = draft.candidate(self.latest_group_rules(), &draft.group.name);
+                let new_id = candidate
+                    .groups
+                    .keys()
+                    .find(|k| !prev_keys.contains(*k))
+                    .cloned()
+                    .context(self.tr(keys::GROUPS_INVALID))?;
+                self.commit_group_rules(ui, candidate, false)?;
+                ui.groups.selected_id = new_id;
+                ui.groups.selected_name = draft.group.name;
+                ui.groups.editor_open = true;
+                ui.groups.confirming_delete = false;
+                ui.groups.delete_target_id.clear();
+                ui.groups.focus_request += 1;
+                self.sync_selected_group_state(ui);
+                self.group_command(ui, "running", "")?;
+            }
+            "rename" | "save" => {
+                self.flush_pending_rename(ui, true)?;
+            }
+            "revert-name" => {
+                if let Some(name) = self
+                    .latest_group_rules()
+                    .groups
+                    .get(&ui.groups.selected_id)
+                    .map(|g| g.name.clone())
+                {
+                    ui.groups.selected_name = name;
+                }
+                ui.groups.form_error.clear();
             }
             "request-delete" => {
+                let rules = self.latest_group_rules();
                 anyhow::ensure!(
                     rules.groups.contains_key(value),
                     self.tr(keys::GROUPS_INVALID)
@@ -217,20 +329,27 @@ impl Controller {
                     })
                     .collect::<Vec<_>>();
                 if changes.is_empty() {
-                    return self.delete_group(ui, value);
+                    return self.delete_group(ui, value, true);
                 }
-                ui.groups.selected_id = value.into();
-                ui.groups.selected_name = rules.groups[value].name.clone();
+                ui.groups.delete_target_id = value.into();
                 ui.groups.deletion_warning = changes.join("\n");
-                self.group_draft = None;
-                self.open_group_view(ui, true);
+                ui.groups.confirming_delete = true;
+                ui.groups.form_error.clear();
             }
             "delete" => {
                 anyhow::ensure!(ui.groups.confirming_delete, "Delete confirmation required");
-                self.delete_group(ui, &ui.groups.selected_id.clone())?;
+                let target_id = ui.groups.delete_target_id.clone();
+                self.delete_group(ui, &target_id, false)?;
             }
             "running" => {
-                anyhow::ensure!(self.group_draft.is_some(), self.tr(keys::GROUPS_INVALID));
+                anyhow::ensure!(
+                    !ui.groups.selected_id.is_empty()
+                        && self
+                            .latest_group_rules()
+                            .groups
+                            .contains_key(&ui.groups.selected_id),
+                    self.tr(keys::GROUPS_INVALID)
+                );
                 ui.groups.running = self
                     .running_app_paths()?
                     .into_iter()
@@ -240,42 +359,85 @@ impl Controller {
             }
             "show-selected" => ui.groups.choosing_running = false,
             "picked" | "add" => {
+                let selected_id = ui.groups.selected_id.clone();
+                anyhow::ensure!(
+                    !selected_id.is_empty()
+                        && self.latest_group_rules().groups.contains_key(&selected_id),
+                    self.tr(keys::GROUPS_INVALID)
+                );
                 let path = crate::platform::foreground_apps::identity_for_selection(value)?;
                 anyhow::ensure!(
                     taprelay_core::foreground_app::valid_executable(&path),
                     self.tr(keys::GROUPS_INVALID)
                 );
-                let error = self.tr(keys::GROUPS_INVALID);
-                self.group_draft.as_mut().context(error)?.add(path);
-                self.sync_group_draft(ui);
+                let mut candidate = self.latest_group_rules().clone();
+                let group = candidate
+                    .groups
+                    .get_mut(&selected_id)
+                    .context(self.tr(keys::GROUPS_INVALID))?;
+                let id_key = executable_identity(&path);
+                if !group
+                    .foreground_apps
+                    .iter()
+                    .any(|other| executable_identity(other) == id_key)
+                {
+                    group.foreground_apps.push(path);
+                    self.commit_group_rules(ui, candidate, false)?;
+                }
                 if command == "picked" {
                     ui.groups.choosing_running = false;
                     ui.groups.form_error.clear();
                 }
             }
             "remove" => {
-                let error = self.tr(keys::GROUPS_INVALID);
+                let selected_id = ui.groups.selected_id.clone();
                 let identity = executable_identity(value);
-                self.group_draft
-                    .as_mut()
-                    .context(error)?
-                    .group
+                let mut candidate = self.latest_group_rules().clone();
+                let group = candidate
+                    .groups
+                    .get_mut(&selected_id)
+                    .context(self.tr(keys::GROUPS_INVALID))?;
+                let before = group.foreground_apps.len();
+                group
                     .foreground_apps
                     .retain(|path| executable_identity(path) != identity);
-                self.sync_group_draft(ui);
+                if group.foreground_apps.len() != before {
+                    self.commit_group_rules(ui, candidate, false)?;
+                }
             }
             _ => bail!("Unknown application group command"),
         }
         Ok(())
     }
 
-    fn delete_group(&mut self, ui: &mut Presentation, id: &str) -> Result<()> {
-        let mut candidate = self.runtime.config.foreground_app_rules.clone();
+    fn delete_group(&mut self, ui: &mut Presentation, id: &str, direct_delete: bool) -> Result<()> {
+        let keys: Vec<String> = self.latest_group_rules().groups.keys().cloned().collect();
+        let pos = keys
+            .iter()
+            .position(|k| k == id)
+            .context(self.tr(keys::GROUPS_INVALID))?;
+        let next_id = keys
+            .get(pos + 1)
+            .or_else(|| pos.checked_sub(1).and_then(|i| keys.get(i)))
+            .cloned()
+            .unwrap_or_default();
+        let mut candidate = self.latest_group_rules().clone();
         candidate.remove_group(id);
-        self.save_foreground_app_rules(ui, candidate.clone())?;
-        self.pending_group_rules = Some(candidate);
-        ui.groups.saving = true;
-        ui.groups.form_error.clear();
+        let next_name = candidate
+            .groups
+            .get(&next_id)
+            .map(|g| g.name.clone())
+            .unwrap_or_default();
+        self.commit_group_rules(ui, candidate, direct_delete)?;
+        ui.groups.confirming_delete = false;
+        ui.groups.delete_target_id.clear();
+        if ui.groups.selected_id == id || ui.groups.selected_id.is_empty() {
+            ui.groups.selected_id = next_id.clone();
+            ui.groups.selected_name = next_name;
+            ui.groups.editor_open = !next_id.is_empty();
+            ui.groups.choosing_running = false;
+            self.sync_selected_group_state(ui);
+        }
         Ok(())
     }
 
@@ -307,81 +469,81 @@ impl Controller {
         }
         self.last_running_apps_revision.set(revision);
         let paths = self.seed_running_apps(self.desktop.cached_running_apps());
-        if ui.groups.choosing_running && self.group_draft.is_some() {
+        if ui.groups.choosing_running && !ui.groups.selected_id.is_empty() {
             ui.groups.running = paths.into_iter().map(foreground_app_row).collect();
         }
     }
 
-    fn open_group_view(&self, ui: &mut Presentation, deleting: bool) {
-        ui.groups.error = "".into();
-        ui.groups.form_error = "".into();
-        ui.groups.confirming_delete = deleting;
-        ui.groups.choosing_running = false;
-        ui.groups.saving = false;
-        if deleting {
-            ui.groups.confirming_delete = true;
-        } else {
-            {
-                ui.page = 4;
-                ui.groups.editor_open = true;
-                ui.groups.focus_request += 1;
-            };
-        }
-    }
-
-    fn close_group_view(&mut self, ui: &mut Presentation) {
-        if ui.groups.confirming_delete {
-            ui.groups.confirming_delete = false;
-        }
-        ui.groups.editor_open = false;
-        self.group_draft = None;
-
-        ui.groups.saving = false;
-        ui.groups.confirming_delete = false;
-        ui.groups.form_error = "".into();
-        ui.groups.foreground_apps = Vec::new();
-        ui.groups.running = Vec::new();
-    }
-
     pub fn sync_group_operation(&mut self, ui: &mut Presentation) {
-        if !self.runtime.busy()
+        if !self.runtime.saving_foreground_app_rules()
             && let Some(expected) = self.pending_group_rules.take()
         {
+            let direct_delete = std::mem::take(&mut self.direct_group_delete_pending);
             if self.runtime.take_foreground_app_rules_saved() == Some(true)
                 && self.runtime.config.foreground_app_rules == expected
             {
-                self.close_group_view(ui);
-                if let Err(error) = self.continue_navigation(ui) {
-                    self.command_error(&error);
+                if let Some(next) = self.queued_group_rules.take() {
+                    if let Err(error) = self
+                        .runtime
+                        .set_foreground_app_rules(next.clone(), &self.path)
+                    {
+                        self.pending_navigation = None;
+                        ui.groups.saving = false;
+                        self.sync_foreground_app_groups(ui);
+                        self.ensure_group_selected(ui);
+                        if let Some(name) = self
+                            .runtime
+                            .config
+                            .foreground_app_rules
+                            .groups
+                            .get(&ui.groups.selected_id)
+                            .map(|g| g.name.clone())
+                        {
+                            ui.groups.selected_name = name;
+                        }
+                        self.sync_selected_group_state(ui);
+                        ui.groups.form_error = error.to_string();
+                    } else {
+                        self.pending_group_rules = Some(next);
+                        self.direct_group_delete_pending = direct_delete;
+                        ui.groups.saving = true;
+                    }
+                } else {
+                    ui.groups.saving = false;
+                    ui.groups.confirming_delete = false;
+                    ui.groups.delete_target_id.clear();
+                    self.sync_foreground_app_groups(ui);
+                    self.ensure_group_selected(ui);
+                    self.sync_selected_group_state(ui);
+                    if let Err(error) = self.continue_navigation(ui) {
+                        self.command_error(&error);
+                    }
                 }
             } else {
+                self.queued_group_rules = None;
                 self.pending_navigation = None;
                 ui.groups.saving = false;
+                self.sync_foreground_app_groups(ui);
+                self.ensure_group_selected(ui);
+                if let Some(name) = self
+                    .runtime
+                    .config
+                    .foreground_app_rules
+                    .groups
+                    .get(&ui.groups.selected_id)
+                    .map(|g| g.name.clone())
+                {
+                    ui.groups.selected_name = name;
+                }
+                self.sync_selected_group_state(ui);
                 let message = self.tr(keys::COMMON_SAVE_FAILED);
-                if ui.groups.editor_open || ui.groups.confirming_delete {
-                    ui.groups.form_error = message;
-                } else {
+                if direct_delete && !ui.groups.confirming_delete {
                     ui.groups.error = message;
+                } else {
+                    ui.groups.form_error = message;
                 }
             }
         }
-    }
-
-    fn sync_group_draft(&self, ui: &mut Presentation) {
-        let foreground_apps = self
-            .group_draft
-            .as_ref()
-            .map(|draft| {
-                draft
-                    .group
-                    .foreground_apps
-                    .iter()
-                    .cloned()
-                    .map(foreground_app_row)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        ui.groups.foreground_apps = foreground_apps;
     }
 
     fn group_bindings<'a>(
@@ -412,11 +574,21 @@ impl Controller {
                     .map(|s| input::shortcut_labels(self.locale(), s).join("+"))
                     .collect::<Vec<_>>()
                     .join(" / ");
-                if !keys.is_empty() && !name.starts_with(&format!("{keys} → ")) {
-                    name.push_str(&format!(" ({keys})"));
-                }
-                if !enabled {
-                    name.push_str(&format!(" · {}", self.tr(keys::GROUPS_DISABLED)));
+                let show_keys = !keys.is_empty() && !name.starts_with(&format!("{keys} → "));
+                match (show_keys, enabled) {
+                    (true, true) => name.push_str(&format!(" ({keys})")),
+                    (true, false) => {
+                        let sep = if self.locale().starts_with("zh") {
+                            "，"
+                        } else {
+                            ", "
+                        };
+                        name.push_str(&format!(" ({keys}{sep}{})", self.tr(keys::GROUPS_DISABLED)));
+                    }
+                    (false, false) => {
+                        name.push_str(&format!(" ({})", self.tr(keys::GROUPS_DISABLED)))
+                    }
+                    (false, true) => {}
                 }
                 (name, scopes)
             })
@@ -425,32 +597,31 @@ impl Controller {
     pub fn sync_foreground_app_groups(&self, ui: &mut Presentation) {
         self.sync_scope_choices(ui);
         let rows = self
-            .runtime
-            .config
-            .foreground_app_rules
+            .latest_group_rules()
             .groups
             .iter()
-            .map(|(id, group)| ForegroundAppGroupRow {
-                id: id.clone(),
-                name: group.name.clone(),
-                bindings: self
-                    .group_bindings(id)
-                    .map(|(label, _)| label)
-                    .collect::<Vec<_>>()
-                    .join("  /  "),
-                count: group.foreground_apps.len() as i32,
-                count_label: rust_i18n::t!(
-                    keys::GROUPS_COUNT,
-                    locale = self.locale(),
-                    count = group.foreground_apps.len()
-                )
-                .into_owned(),
-                foreground_apps: group
-                    .foreground_apps
-                    .iter()
-                    .cloned()
-                    .map(foreground_app_row)
-                    .collect(),
+            .map(|(id, group)| {
+                let binding_items: Vec<String> =
+                    self.group_bindings(id).map(|(label, _)| label).collect();
+                ForegroundAppGroupRow {
+                    id: id.clone(),
+                    name: group.name.clone(),
+                    bindings: binding_items.join("  /  "),
+                    binding_items,
+                    count: group.foreground_apps.len() as i32,
+                    count_label: rust_i18n::t!(
+                        keys::GROUPS_COUNT,
+                        locale = self.locale(),
+                        count = group.foreground_apps.len()
+                    )
+                    .into_owned(),
+                    foreground_apps: group
+                        .foreground_apps
+                        .iter()
+                        .cloned()
+                        .map(foreground_app_row)
+                        .collect(),
+                }
             })
             .collect::<Vec<_>>();
         ui.groups.groups = rows;
@@ -572,13 +743,14 @@ mod tests {
             r"C:\Apps\Fresh.exe"
         };
 
-        app.group_draft = Some(GroupDraft {
-            id: None,
-            group: taprelay_core::foreground_app::ForegroundAppGroup {
+        app.runtime.config.foreground_app_rules.groups.insert(
+            "media".into(),
+            taprelay_core::foreground_app::ForegroundAppGroup {
                 name: "Media".into(),
                 foreground_apps: vec![existing.into()],
             },
-        });
+        );
+        ui.groups.selected_id = "media".into();
         ui.groups.editor_open = true;
         ui.groups.choosing_running = true;
 

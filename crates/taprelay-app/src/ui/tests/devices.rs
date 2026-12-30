@@ -31,6 +31,9 @@ fn receiver_page_and_setup_step_copy_connection_diagnostics() {
             .with(|_| drop(set_clipboard_text("before".to_owned())));
         session.app.run_for(Duration::ZERO).unwrap();
 
+        session.app.press("id:receiver-more").unwrap();
+        session.app.run_for(Duration::ZERO).unwrap();
+
         let copy_node = session
             .app
             .screen()
@@ -40,6 +43,7 @@ fn receiver_page_and_setup_step_copy_connection_diagnostics() {
         assert_eq!(copy_node.label.as_deref(), Some("Copy diagnostics"));
 
         session.app.press("id:copy-connection-diagnostics").unwrap();
+        session.app.run_for(Duration::ZERO).unwrap();
         let report = session
             .app
             .screen()
@@ -136,14 +140,14 @@ fn receiver_errors_and_connection_instructions_are_visible_without_hover() {
     let mut session = open_with_transport(900., 500., Some(Box::new(receiver.clone())));
     session.app.press("id:0-3").unwrap();
     session.settle();
-    assert!(!session.app.screen().enabled("id:device-tablet").unwrap());
-    let detail = session
+    assert_eq!(session.app.screen().matches("id:device-tablet"), Ok(false));
+    let hint = session
         .app
         .screen()
-        .match_texts("id:receiver-status-tablet")
+        .match_texts("id:receiver-waiting-hint")
         .unwrap()
         .join("");
-    assert!(detail.contains("Bluetooth settings"), "{detail}");
+    assert!(hint.contains("Bluetooth settings"), "{hint}");
 
     {
         let mut state = receiver.state.lock().unwrap();
@@ -186,14 +190,17 @@ fn device_controls_route_identity_reject_unavailable_and_disconnect() {
     session.app.press("id:0-3").unwrap();
     session.settle();
 
-    let offline = session
+    assert_eq!(session.app.screen().matches("id:device-offline"), Ok(false));
+    let offline_status = session
         .app
         .screen()
-        .accessibility(Some("id:device-offline"))
+        .match_texts("id:receiver-status-offline")
         .unwrap()
-        .unwrap();
-    assert!(offline.disabled);
-    assert!(session.app.press("id:device-offline").is_err());
+        .join("");
+    assert_eq!(
+        offline_status,
+        crate::i18n::tr("en", "receiver.device.missing")
+    );
     assert!(receiver.calls.lock().unwrap().is_empty());
     assert!(
         session
@@ -290,5 +297,75 @@ fn device_controls_route_identity_reject_unavailable_and_disconnect() {
             Call::Select("tablet".into()),
             Call::Disconnect,
         ]
+    );
+}
+
+#[test]
+fn paired_devices_group_active_above_available_above_other() {
+    let mut session = open_sized(960., 700.);
+    session.settle();
+    session.app.pause_clock().unwrap();
+
+    session.handle.update(false, |_, ui| {
+        ui.page = 2;
+        ui.paired_devices = vec![
+            DeviceRow {
+                id: "alpha-waiting".into(),
+                name: "Alpha Waiting".into(),
+                detail: "Open Bluetooth settings on the receiver and connect to this PC.".into(),
+                selected: false,
+                action: String::new(),
+                action_label: "Waiting".into(),
+                enabled: false,
+                paired: true,
+                device_kind: "computer".into(),
+                status: "paired".into(),
+            },
+            DeviceRow {
+                id: "middle-available".into(),
+                name: "Middle Ready".into(),
+                detail: "Bluetooth connected".into(),
+                selected: false,
+                action: "device".into(),
+                action_label: "Use device".into(),
+                enabled: true,
+                paired: true,
+                device_kind: "phone".into(),
+                status: "linked".into(),
+            },
+            DeviceRow {
+                id: "zeta-active".into(),
+                name: "Zeta Active".into(),
+                detail: "Current receiver".into(),
+                selected: true,
+                action: "disconnect-device".into(),
+                action_label: "Stop using".into(),
+                enabled: true,
+                paired: true,
+                device_kind: "tablet".into(),
+                status: "ready".into(),
+            },
+        ];
+    });
+    session.app.run_for(Duration::ZERO).unwrap();
+
+    let row_y = |id: &str| {
+        session
+            .app
+            .screen()
+            .layout(id)
+            .unwrap()
+            .unwrap()
+            .bounds
+            .origin
+            .y
+            .0
+    };
+    let active_y = row_y("id:receiver-row-zeta-active");
+    let available_y = row_y("id:receiver-row-middle-available");
+    let waiting_y = row_y("id:receiver-row-alpha-waiting");
+    assert!(
+        active_y < available_y && available_y < waiting_y,
+        "expected active ({active_y}) < available ({available_y}) < waiting ({waiting_y})"
     );
 }

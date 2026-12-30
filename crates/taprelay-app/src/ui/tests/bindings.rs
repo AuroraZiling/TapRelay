@@ -355,3 +355,27 @@ fn cancel_rect_tracks_ancestor_scroll_for_function_shortcuts() {
         before
     );
 }
+
+#[test]
+fn builtin_bindings_only_show_hold_badges_for_distinct_hold_actions() {
+    let mut session = open();
+    session.settle();
+    session.app.press("id:0-1").unwrap();
+    session.settle();
+
+    assert_eq!(
+        session.app.screen().matches("id:gesture-media.previous-1"),
+        Ok(true)
+    );
+    assert_eq!(
+        session.app.screen().matches("id:gesture-media.next-1"),
+        Ok(true)
+    );
+    for id in [
+        "id:gesture-media.volume-up-1",
+        "id:gesture-media.volume-down-1",
+        "id:gesture-media.mute-1",
+    ] {
+        assert_eq!(session.app.screen().matches(id), Ok(false), "{id}");
+    }
+}

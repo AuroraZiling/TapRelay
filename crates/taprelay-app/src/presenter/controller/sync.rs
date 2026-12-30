@@ -50,7 +50,7 @@ impl Controller {
         if icons_changed {
             ui.groups.icon_revision = ui.groups.icon_revision.wrapping_add(1);
         }
-        ui.groups.busy = self.editor_locked();
+        ui.groups.busy = self.group_edits_locked();
         let o = &self.runtime.config.options;
         let dark = match o.theme {
             ThemeSetting::System => self.system_theme,
@@ -245,25 +245,11 @@ impl Controller {
                 let Some(config) = self.runtime.config.functions.get(&definition.id) else {
                     continue;
                 };
-                // The catalog states a function as up to two gestures, so the
-                // row shows exactly what each one does instead of naming the
-                // pair and leaving the reader to guess which half is the hold.
-                let mut gestures = vec![GestureAction {
-                    gesture: self.tr(keys::BINDINGS_GESTURE_PRESS),
-                    action: self.tr(definition.tap_action.name_key()),
-                }];
-                if let Some(hold) = definition.hold_action {
-                    gestures.push(GestureAction {
-                        gesture: self.tr(keys::BINDINGS_GESTURE_HOLD),
-                        action: self.tr(hold.name_key()),
-                    });
-                }
-                if definition.repeats() {
-                    gestures.push(GestureAction {
-                        gesture: self.tr(keys::BINDINGS_GESTURE_HOLD),
-                        action: self.tr(keys::BINDINGS_GESTURE_REPEAT),
-                    });
-                }
+                let action = self.tr(definition.tap_action.name_key());
+                let hold = definition
+                    .hold_action
+                    .map(|hold| self.tr(hold.name_key()))
+                    .unwrap_or_default();
                 let shortcuts = config
                     .shortcuts
                     .iter()
@@ -298,7 +284,8 @@ impl Controller {
                     scope_editable: definition.category == function::CategoryId::Media,
                     id: definition.id.stable_id().into(),
                     label: self.tr(definition.name_key),
-                    gestures,
+                    action,
+                    hold,
                     enabled: config.enabled,
                     pending: false,
                     shortcuts,
@@ -309,12 +296,8 @@ impl Controller {
                             id: format!("{}-{}", row.id, shortcut.slot),
                             text: shortcut.text.clone(),
                             keys: shortcut.keys.clone(),
-                            function_name: row.gestures[0].action.clone(),
-                            hold: row
-                                .gestures
-                                .get(1)
-                                .map(|g| g.action.clone())
-                                .unwrap_or_default(),
+                            function_name: row.action.clone(),
+                            hold: row.hold.clone(),
                             scope: if row.scope_editable {
                                 row.scope_label.clone()
                             } else {

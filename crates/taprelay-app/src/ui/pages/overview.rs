@@ -1,26 +1,121 @@
 use crate::presenter::{action::Action, presentation::BindingRow};
-use nsh_core::prelude::*;
+use nsh_base::button;
+use nsh_core::{FadingEdge, prelude::*};
 use taprelay_core::function::FunctionId;
 use taprelay_ui::{
-    ActionAlert, Button, Card, IconName, PageScroll, RADIUS_XL_PT, StatusCard, adaptive_color,
-    empty_state, icon, keycaps, styled_tooltip,
-    typography::{BODY_SMALL, DESCRIPTION_SMALL},
+    ActionAlert, Button, Card, IconName, PageScroll, Palette, RADIUS_LG_PT, RADIUS_SM_PT,
+    StatusCard, adaptive_color, empty_state, icon, keycaps, output_keycaps,
+    typography::{BODY_SMALL, CONTROL_LINE_HEIGHT, DESCRIPTION_COMPACT},
 };
 
 use crate::ui::context::{UiCommand, UiContext};
 
-pub(crate) fn render_controls(ctx: &UiContext) -> AnyElement {
+#[derive(Clone, PartialEq)]
+struct ScopeGroup {
+    scope: String,
+    rows: Vec<BindingRow>,
+}
+
+fn receiver(ctx: &UiContext) -> AnyElement {
     let ui = ctx.ui;
     let busy = computed(move || ui.with(|u| u.busy));
-    let state = computed(move || ui.with(|u| (u.listening, u.ready && !u.bindings.is_empty())));
-    let listen = ctx.clone();
-    view()
-        .flex_row()
-        .gap(rems(0.5))
+    let listen_state =
+        computed(move || ui.with(|u| (u.listening, u.ready && !u.bindings.is_empty())));
+    let selected = computed(move || ui.with(|u| u.device_selected));
+    let passthrough = computed(move || ui.with(|u| u.passthrough));
+    let device = computed(move || {
+        ui.with(|u| {
+            if u.passthrough {
+                return IconName::Keyboard;
+            }
+            match u
+                .paired_devices
+                .iter()
+                .find(|d| d.selected)
+                .map(|d| d.device_kind.as_str())
+            {
+                Some("tablet") => IconName::Tablet,
+                Some("phone") => IconName::Smartphone,
+                Some("computer") => IconName::Monitor,
+                _ if u.ready => IconName::BluetoothConnected,
+                _ => IconName::Bluetooth,
+            }
+        })
+    });
+    let leading = view()
+        .size(rems(2.75))
+        .flex_shrink_0()
         .items_center()
-        .child(super::render_test_button(ctx).variant(taprelay_ui::ButtonVariant::Ghost))
+        .justify_center()
+        .rounded(px(RADIUS_LG_PT))
+        .bg(move || {
+            adaptive_color(|p| {
+                if passthrough.get() {
+                    p.primary
+                } else if selected.get() {
+                    p.selected_tint_bg()
+                } else {
+                    p.secondary
+                }
+            })
+        })
+        .transition_colors()
+        .duration(180.0)
         .child(dynamic(move || {
-            let (active, configured) = state.get();
+            icon(device.get()).size(rems(1.375)).color(move || {
+                adaptive_color(|p| {
+                    if passthrough.get() {
+                        p.primary_foreground
+                    } else if selected.get() {
+                        p.primary
+                    } else {
+                        p.muted_foreground
+                    }
+                })
+            })
+        }));
+
+    let retry = ctx.clone();
+    let can_retry = computed(move || {
+        ui.with(|u| !u.ready && (u.device_selected || u.state_color == 3) && u.problem.is_empty())
+    });
+    let choose = ctx.clone();
+    let listen = ctx.clone();
+    let actions = view()
+        .flex_row()
+        .items_center()
+        .gap(rems(0.5))
+        .child(when(can_retry, move || {
+            let press = retry.clone();
+            let label = retry.tr("common.retry");
+            Button::secondary()
+                .test_id("retry-receiver")
+                .icon(IconName::RotateCw)
+                .label(label.clone())
+                .accessibility_label(label)
+                .disabled(move || ui.with(|u| u.problem_busy))
+                .on_press(move || press.dispatch(UiCommand::App(Action::Retry, String::new())))
+        }))
+        .child(
+            super::render_test_button(ctx)
+                .icon(IconName::Play)
+                .icon_scale(0.85),
+        )
+        .child(when(
+            move || !selected.get(),
+            move || {
+                let press = choose.clone();
+                let label = choose.tr("overview.choose");
+                Button::primary()
+                    .test_id("choose-device")
+                    .label(label.clone())
+                    .accessibility_label(label)
+                    .trailing_icon(IconName::ChevronRight)
+                    .on_press(move || press.dispatch(UiCommand::App(Action::Navigate, "2".into())))
+            },
+        ))
+        .child(dynamic(move || {
+            let (active, configured) = listen_state.get();
             let label = untracked(|| {
                 listen.tr(if active {
                     "listening.stop"
@@ -46,105 +141,6 @@ pub(crate) fn render_controls(ctx: &UiContext) -> AnyElement {
                 .accessibility_label(label)
                 .disabled(busy)
                 .on_press(move || press.dispatch(UiCommand::App(Action::Listen, String::new())))
-        }))
-        .into_element()
-}
-
-fn receiver(ctx: &UiContext) -> AnyElement {
-    let ui = ctx.ui;
-    let selected = computed(move || ui.with(|u| u.device_selected));
-    let passthrough = computed(move || ui.with(|u| u.passthrough));
-    let device = computed(move || {
-        ui.with(|u| {
-            if u.passthrough {
-                return IconName::Keyboard;
-            }
-            match u
-                .paired_devices
-                .iter()
-                .find(|d| d.selected)
-                .map(|d| d.device_kind.as_str())
-            {
-                Some("tablet") => IconName::Tablet,
-                Some("phone") => IconName::Smartphone,
-                Some("computer") => IconName::Monitor,
-                _ if u.ready => IconName::BluetoothConnected,
-                _ => IconName::Bluetooth,
-            }
-        })
-    });
-    let leading = view()
-        .size(rems(3.25))
-        .flex_shrink_0()
-        .items_center()
-        .justify_center()
-        .rounded(px(RADIUS_XL_PT))
-        .bg(move || {
-            adaptive_color(|p| {
-                if passthrough.get() {
-                    p.primary
-                } else {
-                    p.selected_tint_bg()
-                }
-            })
-        })
-        .transition_colors()
-        .duration(120.0)
-        .child(dynamic(move || {
-            icon(device.get()).size(rems(1.625)).color(move || {
-                adaptive_color(|p| {
-                    if passthrough.get() {
-                        p.primary_foreground
-                    } else {
-                        p.primary
-                    }
-                })
-            })
-        }));
-
-    let choose = ctx.clone();
-    let choose_label = computed(move || {
-        choose.tr(if selected.get() {
-            "overview.switch"
-        } else {
-            "overview.choose"
-        })
-    });
-    let press = ctx.clone();
-    let retry = ctx.clone();
-    let can_retry = computed(move || {
-        ui.with(|u| !u.ready && (u.device_selected || u.state_color == 3) && u.problem.is_empty())
-    });
-    let actions = view()
-        .flex_row()
-        .items_center()
-        .gap(rems(0.5))
-        .child(when(can_retry, move || {
-            let press = retry.clone();
-            let label = retry.tr("common.retry");
-            Button::secondary()
-                .test_id("retry-receiver")
-                .icon(IconName::RotateCw)
-                .label(label.clone())
-                .accessibility_label(label)
-                .disabled(move || ui.with(|u| u.problem_busy))
-                .on_press(move || press.dispatch(UiCommand::App(Action::Retry, String::new())))
-        }))
-        .child(dynamic(move || {
-            let selected = selected.get();
-            let label = choose_label.get();
-            let press = press.clone();
-            let button = if selected {
-                Button::ghost()
-            } else {
-                Button::primary()
-            };
-            button
-                .test_id("choose-device")
-                .label(label.clone())
-                .accessibility_label(label)
-                .trailing_icon(IconName::ChevronRight)
-                .on_press(move || press.dispatch(UiCommand::App(Action::Navigate, "2".into())))
         }));
 
     let title = ctx.clone();
@@ -202,6 +198,16 @@ fn receiver(ctx: &UiContext) -> AnyElement {
     .into_element()
 }
 
+fn scope_icon(scope: &str, all_apps: &str, local: &str) -> IconName {
+    if scope == all_apps {
+        IconName::Globe
+    } else if scope == local {
+        IconName::Monitor
+    } else {
+        IconName::Folder
+    }
+}
+
 fn shortcut(ctx: &UiContext, row: BindingRow, first: bool) -> AnyElement {
     let hold = if row.hold.is_empty() {
         String::new()
@@ -214,62 +220,94 @@ fn shortcut(ctx: &UiContext, row: BindingRow, first: bool) -> AnyElement {
         .filter(|s| !s.is_empty())
         .map(String::as_str)
         .collect::<Vec<_>>()
-        .join(" · ");
-    let mut action = view().flex_1().min_w(px(0.0)).gap(rems(0.125));
-    if row.output.is_empty() {
-        action = action.child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(rems(0.625))
-                .flex_wrap()
-                .child(
-                    text(row.function_name.clone())
-                        .text_size(DESCRIPTION_SMALL)
-                        .font_weight(FontWeight::MEDIUM),
-                )
-                .when(!hold.is_empty(), |v| {
-                    v.child(
-                        text(hold)
-                            .text_size(DESCRIPTION_SMALL)
-                            .text_color(adaptive_color(|p| p.muted_foreground)),
-                    )
-                }),
-        );
-    } else {
-        action = action.child(keycaps(row.output)).child(
-            text(row.function_name.clone())
-                .text_size(DESCRIPTION_SMALL)
-                .text_color(adaptive_color(|p| p.muted_foreground))
-                .truncate(),
-        );
-    }
-    view()
-        .test_id(&format!("summary-{}-{}", row.function_name, row.text))
-        .role(AccessibilityRole::Text)
-        .label(label.clone())
-        .tooltip(styled_tooltip(label))
-        .w_full()
+        .join(", ");
+    let is_mapping = row.id.starts_with("mapping-");
+    let mut action = view()
+        .flex_1()
+        .min_w(px(0.0))
         .flex_row()
         .items_center()
-        .gap(rems(0.875))
-        .py(rems(0.625))
-        .when(!first, |v| {
-            v.border_t_1().border_color(adaptive_color(|p| p.border))
+        .gap(rems(0.5));
+    if row.output.is_empty() {
+        action = action
+            .child(
+                text(row.function_name.clone())
+                    .text_size(BODY_SMALL)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(adaptive_color(|p| p.foreground))
+                    .truncate(),
+            )
+            .when(!hold.is_empty(), |v| {
+                v.child(
+                    view()
+                        .flex_shrink_0()
+                        .px(rems(0.375))
+                        .py(rems(0.0625))
+                        .rounded(px(RADIUS_SM_PT))
+                        .bg(adaptive_color(Palette::scope_pill_bg))
+                        .child(
+                            text(hold)
+                                .text_size(DESCRIPTION_COMPACT)
+                                .text_color(adaptive_color(|p| p.muted_foreground)),
+                        ),
+                )
+            });
+    } else {
+        if !row.function_name.is_empty() {
+            action = action.child(
+                text(row.function_name.clone())
+                    .text_size(BODY_SMALL)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(adaptive_color(|p| p.foreground))
+                    .truncate(),
+            );
+        }
+        action = action.child(output_keycaps(row.output));
+    }
+
+    let press = ctx.clone();
+    button()
+        .test_id(&format!("summary-{}-{}", row.function_name, row.text))
+        .accessibility_label(Some(SharedString::from(label)))
+        .w_full()
+        .min_h(rems(2.875))
+        .flex_row()
+        .items_center()
+        .px(rems(1.0))
+        .py(rems(0.5625))
+        .gap(rems(0.75))
+        .bg(AdaptiveColor::TRANSPARENT)
+        .transition_colors()
+        .duration(120.0)
+        .hover(|s| s.bg(adaptive_color(Palette::row_hover_bg)))
+        .active(|s| s.bg(adaptive_color(Palette::row_active_bg)))
+        .focus_visible(|s| {
+            s.bg(adaptive_color(Palette::row_hover_bg))
+                .ring(px(2.0))
+                .ring_color(adaptive_color(|p| p.ring))
         })
-        .child(view().w(rems(12.0)).child(keycaps(row.keys)))
+        .when(!first, |b| {
+            b.border_t_1()
+                .border_color(adaptive_color(Palette::divider))
+        })
+        .on_press(move || {
+            if is_mapping {
+                press.dispatch(UiCommand::OpenCustomMappings);
+            } else {
+                press.dispatch(UiCommand::App(Action::Navigate, "1".into()));
+            }
+        })
+        .child(view().w(rems(9.5)).flex_shrink_0().child(keycaps(row.keys)))
         .child(
             icon(IconName::ArrowRight)
                 .size(rems(0.875))
-                .color(adaptive_color(|p| p.muted_foreground)),
+                .color(adaptive_color(|p| p.muted_foreground.opacity(0.65))),
         )
         .child(action)
         .child(
-            text(row.scope)
-                .max_w(rems(9.0))
-                .truncate()
-                .text_size(DESCRIPTION_SMALL)
-                .text_color(adaptive_color(|p| p.muted_foreground)),
+            icon(IconName::ChevronRight)
+                .size(rems(0.875))
+                .color(adaptive_color(|p| p.muted_foreground.opacity(0.45))),
         )
         .into_element()
 }
@@ -285,6 +323,32 @@ fn shortcuts(ctx: &UiContext) -> AnyElement {
                 .collect::<Vec<_>>()
         })
     });
+    let ctx_groups = ctx.clone();
+    let groups = computed(move || {
+        let all_apps = ctx_groups.tr("common.all_apps");
+        let local = ctx_groups.tr("overview.local");
+        let mut grouped: Vec<ScopeGroup> = Vec::new();
+        for row in rows.get() {
+            if let Some(group) = grouped.iter_mut().find(|g| g.scope == row.scope) {
+                group.rows.push(row);
+            } else {
+                grouped.push(ScopeGroup {
+                    scope: row.scope.clone(),
+                    rows: vec![row],
+                });
+            }
+        }
+        grouped.sort_by_key(|g| {
+            if g.scope.is_empty() || g.scope == all_apps {
+                0
+            } else if g.scope == local {
+                2
+            } else {
+                1
+            }
+        });
+        grouped
+    });
     let empty = computed(move || rows.with(Vec::is_empty));
     let manage = ctx.clone();
     let action = computed(move || {
@@ -299,10 +363,17 @@ fn shortcuts(ctx: &UiContext) -> AnyElement {
     let header = dynamic(move || {
         let press = ctx_header.clone();
         let (label, primary) = action.get();
-        let button = if primary {
-            Button::primary()
+        let is_empty = empty.get();
+        let button = if is_empty {
+            if primary {
+                Button::primary()
+            } else {
+                Button::secondary()
+            }
         } else {
             Button::ghost()
+                .small()
+                .text_color(adaptive_color(|p| p.muted_foreground))
         };
         let button = button
             .test_id("manage-bindings")
@@ -311,7 +382,6 @@ fn shortcuts(ctx: &UiContext) -> AnyElement {
             .trailing_icon(IconName::ChevronRight)
             .on_press(move || press.dispatch(UiCommand::App(Action::Navigate, "1".into())));
         let title = ctx_header.clone();
-        let is_empty = empty.get();
         let key = if is_empty {
             "overview.empty"
         } else {
@@ -320,18 +390,67 @@ fn shortcuts(ctx: &UiContext) -> AnyElement {
         let heading = text(move || title.tr(key))
             .role(AccessibilityRole::Header)
             .accessibility_level(2u32)
-            .text_size(taprelay_ui::typography::BODY)
-            .font_weight(FontWeight::SEMIBOLD);
+            .text_size(BODY_SMALL)
+            .line_height(CONTROL_LINE_HEIGHT)
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(adaptive_color(|p| p.foreground));
         if is_empty {
-            empty_state().child(heading).child(button)
+            Card::new()
+                .with_style(|v| v.py(rems(2.5)))
+                .child(
+                    empty_state()
+                        .gap(rems(0.75))
+                        .child(
+                            view()
+                                .size(rems(2.5))
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(RADIUS_LG_PT))
+                                .bg(adaptive_color(Palette::scope_pill_bg))
+                                .child(
+                                    icon(IconName::Keyboard)
+                                        .size(rems(1.25))
+                                        .color(adaptive_color(|p| p.muted_foreground)),
+                                ),
+                        )
+                        .child(heading)
+                        .child(button),
+                )
+                .into_element()
         } else {
             view()
                 .w_full()
+                .min_h(rems(1.75))
                 .flex_row()
                 .items_center()
                 .gap(rems(0.75))
-                .child(heading.flex_1())
+                .child(
+                    view()
+                        .flex_1()
+                        .flex_row()
+                        .items_center()
+                        .gap(rems(0.5))
+                        .child(heading)
+                        .child(
+                            view()
+                                .min_w(rems(1.25))
+                                .h(rems(1.125))
+                                .px(rems(0.375))
+                                .items_center()
+                                .justify_center()
+                                .rounded_full()
+                                .bg(adaptive_color(Palette::scope_pill_bg))
+                                .child(
+                                    text(move || rows.with(|r| r.len().to_string()))
+                                        .text_size(DESCRIPTION_COMPACT)
+                                        .line_height(rems(0.875))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(adaptive_color(|p| p.muted_foreground)),
+                                ),
+                        ),
+                )
                 .child(button)
+                .into_element()
         }
     });
     let list = ctx.clone();
@@ -340,8 +459,8 @@ fn shortcuts(ctx: &UiContext) -> AnyElement {
         .w_full()
         .flex_1()
         .min_h(px(0.0))
-        .gap(rems(0.5))
-        .child(header)
+        .gap(rems(0.75))
+        .child(view().w_full().px(rems(1.5)).child(header))
         .child(when(
             move || !empty.get(),
             move || {
@@ -350,22 +469,85 @@ fn shortcuts(ctx: &UiContext) -> AnyElement {
                     .test_id("overview-shortcuts")
                     .padding(px(0.0))
                     .gap(px(0.0))
+                    .fading_edge(FadingEdge {
+                        start: px(0.0),
+                        end: px(12.0),
+                    })
                     .child(
-                        Card::new()
+                        view()
                             .test_id("overview-bindings")
-                            .padding(px(0.0))
-                            .gap(px(0.0))
-                            .with_style(|v| v.px(rems(1.0)))
+                            .w_full()
+                            .px(rems(1.5))
+                            .pb(rems(1.5))
+                            .gap(rems(0.75))
                             .child(each(
-                                rows,
-                                |row| row.id.clone(),
-                                move |row, index| {
-                                    let ctx = ctx.clone();
-                                    dynamic(move || {
-                                        let row = row.get();
-                                        let first = index.get() == 0;
-                                        untracked(|| shortcut(&ctx, row, first))
-                                    })
+                                groups,
+                                |group| group.scope.clone(),
+                                move |group, _| {
+                                    let ctx_hdr = ctx.clone();
+                                    let ctx_rows = ctx.clone();
+                                    let scope = computed(move || group.with(|g| g.scope.clone()));
+                                    let group_rows =
+                                        computed(move || group.with(|g| g.rows.clone()));
+                                    Card::new()
+                                        .padding(px(0.0))
+                                        .gap(px(0.0))
+                                        .overflow_hidden()
+                                        .child(when(
+                                            move || !scope.with(String::is_empty),
+                                            move || {
+                                                let ctx_lbl = ctx_hdr.clone();
+                                                dynamic(move || {
+                                                    let name = scope.get();
+                                                    let ic = scope_icon(
+                                                        &name,
+                                                        &ctx_lbl.tr("common.all_apps"),
+                                                        &ctx_lbl.tr("overview.local"),
+                                                    );
+                                                    view()
+                                                        .w_full()
+                                                        .flex_row()
+                                                        .items_center()
+                                                        .gap(rems(0.375))
+                                                        .px(rems(1.0))
+                                                        .pt(rems(0.5625))
+                                                        .pb(rems(0.4375))
+                                                        .border_b_1()
+                                                        .border_color(adaptive_color(
+                                                            Palette::divider,
+                                                        ))
+                                                        .child(icon(ic).size(rems(0.75)).color(
+                                                            adaptive_color(|p| {
+                                                                p.muted_foreground.opacity(0.85)
+                                                            }),
+                                                        ))
+                                                        .child(
+                                                            text(name)
+                                                                .flex_1()
+                                                                .min_w(px(0.0))
+                                                                .text_size(DESCRIPTION_COMPACT)
+                                                                .line_height(rems(1.0))
+                                                                .font_weight(FontWeight::MEDIUM)
+                                                                .text_color(adaptive_color(|p| {
+                                                                    p.muted_foreground
+                                                                }))
+                                                                .truncate(),
+                                                        )
+                                                })
+                                            },
+                                        ))
+                                        .child(each(
+                                            group_rows,
+                                            |row| row.id.clone(),
+                                            move |row, index| {
+                                                let ctx = ctx_rows.clone();
+                                                dynamic(move || {
+                                                    let row = row.get();
+                                                    let first = index.get() == 0;
+                                                    untracked(|| shortcut(&ctx, row, first))
+                                                })
+                                            },
+                                        ))
                                 },
                             )),
                     )
@@ -383,7 +565,7 @@ pub fn render_overview(ctx: &UiContext) -> AnyElement {
     let ctx_problem = ctx.clone();
     let problem_alert = when(has_problem, move || {
         let ctx_p = ctx_problem.clone();
-        dynamic(move || {
+        view().w_full().px(rems(1.5)).child(dynamic(move || {
             let can_retry = retry_allowed.get();
             let ctx_lbl = ctx_p.clone();
             let ctx_a11y = ctx_p.clone();
@@ -406,27 +588,35 @@ pub fn render_overview(ctx: &UiContext) -> AnyElement {
                 }
                 alert.into_element()
             })
-        })
+        }))
     });
 
     let perm_needed = super::needs_permission_alert(ctx);
     let ctx_perm = ctx.clone();
     let perm_alert = || {
         let ctx_perm = ctx_perm.clone();
-        when(perm_needed, move || super::render_admin_alert(&ctx_perm))
+        when(perm_needed, move || {
+            view()
+                .w_full()
+                .px(rems(1.5))
+                .when(cfg!(windows), |v| v.pb(rems(1.0)))
+                .child(super::render_admin_alert(&ctx_perm))
+        })
     };
 
     view()
         .w_full()
         .flex_1()
         .min_h(px(0.0))
-        .gap(rems(0.875))
+        .pt(rems(1.25))
+        .gap(rems(1.25))
         .child(problem_alert)
         .when(cfg!(target_os = "macos"), |v| v.child(perm_alert()))
         .child(
             view()
                 .test_id("status-card")
                 .w_full()
+                .px(rems(1.5))
                 .flex_shrink_0()
                 .child(receiver(ctx)),
         )

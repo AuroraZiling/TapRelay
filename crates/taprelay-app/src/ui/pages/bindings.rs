@@ -1,15 +1,16 @@
 use std::{cell::Cell, collections::BTreeSet, rc::Rc};
 
 use crate::{
-    presenter::presentation::{FunctionBindingRow, GestureAction, ShortcutItem},
+    presenter::presentation::{FunctionBindingRow, ShortcutItem},
     runtime::commands::{BindingCommand, CaptureTarget},
 };
 use taprelay_core::function::{CategoryId, FunctionId, function_definition};
 use taprelay_ui::{
-    ActionAlert, CaptureButton, Card, PageScroll, ScopeOption, ScopePicker, adaptive_color,
-    nsh_core::prelude::*,
+    ActionAlert, CaptureButton, Card, PageScroll, Palette, RADIUS_SM_PT, ScopeOption, ScopePicker,
+    adaptive_color,
+    nsh_core::{FadingEdge, prelude::*},
     toggle_switch,
-    typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_SMALL},
+    typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_COMPACT},
 };
 
 use crate::ui::context::{UiCommand, UiContext};
@@ -54,22 +55,29 @@ pub fn render_bindings(ctx: &UiContext) -> AnyElement {
         .flex_1()
         .w_full()
         .min_h(px(0.0))
-        .gap(rems(1.5))
+        .gap(rems(1.0))
         .child(when(has_groups_error, move || {
-            ActionAlert::error(move || SharedString::from(groups_error.get()))
-                .test_id("bindings-error")
+            view().w_full().px(rems(1.5)).pt(rems(1.25)).child(
+                ActionAlert::error(move || SharedString::from(groups_error.get()))
+                    .test_id("bindings-error"),
+            )
         }))
         .child(
             PageScroll::new()
                 .always_show_scrollbar(true)
                 .padding(px(0.0))
                 .gap(rems(0.5))
+                .fading_edge(FadingEdge {
+                    start: px(0.0),
+                    end: px(12.0),
+                })
                 .element_ref(&scroll_ref)
                 .test_id("bindings")
                 .child(
                     view()
                         .w_full()
-                        .pr(rems(0.75))
+                        .px(rems(1.5))
+                        .py(rems(1.25))
                         .gap(rems(1.0))
                         .child(render_group(
                             ctx,
@@ -199,7 +207,9 @@ fn render_binding_row(
     let row_pending = computed(move || row_sig.with(|r| r.pending));
     let row_scope_editable = row_sig.with_untracked(|r| r.scope_editable);
     let row_scope_label = computed(move || row_sig.with(|r| r.scope_label.clone()));
-    let row_gestures = computed(move || row_sig.with(|r| r.gestures.clone()));
+    let row_action = computed(move || row_sig.with(|r| r.action.clone()));
+    let row_hold = computed(move || row_sig.with(|r| r.hold.clone()));
+    let has_hold = computed(move || !row_hold.with(String::is_empty));
     let row_shortcuts = computed(move || row_sig.with(|r| r.shortcuts.clone()));
     let row_busy = computed(move || recording_any.get() || groups_busy.get() || row_pending.get());
     let shortcut_column = render_shortcut_slots(
@@ -213,42 +223,48 @@ fn render_binding_row(
     );
 
     let gestures_id = stable_id.clone();
+    let ctx_hold = ctx.clone();
     let gestures_column = view()
         .test_id(&format!("binding-function-{stable_id}"))
         .w(rems(11.5))
         .flex_shrink_0()
-        .child(dynamic(move || {
-            let mut col = view().w_full().gap(rems(0.25));
-            for (idx, GestureAction { gesture, action }) in
-                row_gestures.get().into_iter().enumerate()
-            {
-                let label = if idx == 0 {
-                    action
-                } else {
-                    format!("{gesture} · {action}")
-                };
-                col = col.child(
-                    view()
-                        .test_id(&format!("gesture-{gestures_id}-{idx}"))
-                        .child(
-                            text(label)
-                                .test_id(&format!("gesture-badge-{gestures_id}-{idx}"))
-                                .text_size(if idx == 0 {
-                                    BODY_SMALL
-                                } else {
-                                    DESCRIPTION_SMALL
-                                })
-                                .text_color(move || {
-                                    if idx == 0 && row_enabled.get() {
-                                        adaptive_color(|p| p.foreground)
-                                    } else {
-                                        adaptive_color(|p| p.muted_foreground)
-                                    }
-                                }),
-                        ),
-                );
-            }
-            col
+        .flex_row()
+        .items_center()
+        .gap(rems(0.5))
+        .child(
+            text(move || SharedString::from(row_action.get()))
+                .test_id(&format!("gesture-{gestures_id}-0"))
+                .min_w(px(0.0))
+                .text_size(BODY_SMALL)
+                .text_color(move || {
+                    if row_enabled.get() {
+                        adaptive_color(|p| p.foreground)
+                    } else {
+                        adaptive_color(|p| p.muted_foreground)
+                    }
+                })
+                .truncate(),
+        )
+        .child(when(has_hold, move || {
+            let ctx_hold = ctx_hold.clone();
+            let hold_text = computed(move || {
+                SharedString::from(
+                    ctx_hold.tr_args("overview.hold", &[("action", &row_hold.get())]),
+                )
+            });
+            view()
+                .test_id(&format!("gesture-{gestures_id}-1"))
+                .flex_shrink_0()
+                .px(rems(0.375))
+                .py(rems(0.0625))
+                .rounded(px(RADIUS_SM_PT))
+                .bg(adaptive_color(Palette::scope_pill_bg))
+                .child(
+                    text(move || hold_text.get())
+                        .test_id(&format!("gesture-badge-{gestures_id}-1"))
+                        .text_size(DESCRIPTION_COMPACT)
+                        .text_color(adaptive_color(|p| p.muted_foreground)),
+                )
         }));
 
     let ctx_toggle = ctx.clone();
@@ -293,8 +309,8 @@ fn render_binding_row(
                 .flex_row()
                 .items_center()
                 .min_w(px(0.0))
-                .min_h(rems(4.0))
-                .py(rems(0.75))
+                .min_h(rems(3.75))
+                .py(rems(0.625))
                 .gap(rems(1.25))
                 .child(enabled_switch)
                 .child(gestures_column)

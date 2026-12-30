@@ -55,7 +55,11 @@ impl Overlay {
             && let Some(shortcut) = &self.exit_shortcut
         {
             let keys = input::shortcut_labels(locale, shortcut).join("+");
-            suffix.push_str("  ·  ");
+            suffix.push_str(if locale.starts_with("zh") {
+                "，"
+            } else {
+                ", "
+            });
             suffix.push_str(&rust_i18n::t!("overlay.exit", locale = locale, keys = keys));
         }
         (prefix, device, suffix)

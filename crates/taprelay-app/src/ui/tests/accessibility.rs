@@ -381,7 +381,7 @@ fn errors_headings_and_live_regions_publish_content_and_urgency() {
     session.settle();
     session.app.press("id:group-create").unwrap();
     session.app.clear("id:group-name").unwrap();
-    session.app.press("id:group-save").unwrap();
+    session.app.submit("id:group-name").unwrap();
     session.app.wait_for("id:group-form-error").unwrap();
 
     let alert_id =

@@ -1,10 +1,10 @@
 use crate::presenter::action::Action;
-use nsh_core::prelude::*;
+use nsh_core::{AuxClickButton, AuxClickEvent, prelude::*};
 use taprelay_ui::{
-    Button, IconName, RADIUS_MD_PT, RADIUS_XL_PT, SegmentOption, SegmentedControl, TooltipGroup,
+    Button, IconName, Palette, RADIUS_MD_PT, SegmentOption, SegmentedControl, TooltipGroup,
     adaptive_color, app_icon, icon, shell_nav_active_bg, shell_nav_hover_bg, shell_surface,
     taprelay_scrollbar_theme,
-    typography::{BODY, CONTROL_LINE_HEIGHT, CONTROL_SMALL, TITLE, TITLE_COMPACT},
+    typography::{BODY, CONTROL_LINE_HEIGHT, CONTROL_SMALL, TITLE_COMPACT},
 };
 
 use super::{
@@ -14,6 +14,10 @@ use super::{
 
 pub const CHROME_SIZE_REMS: f32 = 2.75;
 const SIDEBAR_PADDING_REMS: f32 = 0.375;
+const SIDEBAR_COLLAPSED_REMS: f32 = CHROME_SIZE_REMS;
+const SIDEBAR_EXPANDED_REMS: f32 = 12.0;
+const SIDEBAR_ITEM_SIZE_REMS: f32 = CHROME_SIZE_REMS - SIDEBAR_PADDING_REMS * 2.0;
+const SIDEBAR_ICON_INSET_REMS: f32 = (SIDEBAR_ITEM_SIZE_REMS - 1.0) / 2.0;
 
 const TITLES: [&str; 5] = [
     "nav.overview",
@@ -36,12 +40,7 @@ pub fn render_shell(ctx: &UiContext) -> AnyElement {
             if rec.get() || dlg.get() != 0 {
                 return None;
             }
-            ui.with(|u| {
-                Editor::visible(u).filter(|editor| match editor {
-                    Editor::Group => !u.groups.saving,
-                    Editor::Mapping => !u.mapping.saving,
-                })
-            })
+            ui.with(|u| Editor::visible(u).filter(|_| !u.mapping.saving))
         }
     });
 
@@ -55,13 +54,41 @@ pub fn render_shell(ctx: &UiContext) -> AnyElement {
                     when: nsh_core::keymap::When::Always,
                     ..KeyOptions::default()
                 },
-                move |_| match escape_editor.get_untracked() {
-                    Some(Editor::Group) => ctx.dispatch(UiCommand::Group("cancel", String::new())),
-                    Some(Editor::Mapping) => {
-                        ctx.dispatch(UiCommand::Mapping("back", String::new()))
+                move |_| {
+                    if let Some(Editor::Mapping) = escape_editor.get_untracked() {
+                        ctx.dispatch(UiCommand::Mapping("back", String::new()));
                     }
-                    None => {}
                 },
+            );
+            view().hidden()
+        }
+    });
+
+    let history_listener = when(is_main_mode, {
+        let ctx = ctx.clone();
+        move || {
+            let back_ctx = ctx.clone();
+            let fwd_ctx = ctx.clone();
+            let (back_key, fwd_key) = if cfg!(target_os = "macos") {
+                ("cmd+[", "cmd+]")
+            } else {
+                ("alt+left", "alt+right")
+            };
+            on_key_with(
+                back_key,
+                KeyOptions {
+                    when: nsh_core::keymap::When::NotEditing,
+                    ..KeyOptions::default()
+                },
+                move |_| back_ctx.dispatch(UiCommand::NavigateBack),
+            );
+            on_key_with(
+                fwd_key,
+                KeyOptions {
+                    when: nsh_core::keymap::When::NotEditing,
+                    ..KeyOptions::default()
+                },
+                move |_| fwd_ctx.dispatch(UiCommand::NavigateForward),
             );
             view().hidden()
         }
@@ -75,11 +102,21 @@ pub fn render_shell(ctx: &UiContext) -> AnyElement {
         .flex_1()
         .min_w(px(0.0))
         .min_h(px(0.0))
-        .gap(rems(0.875))
-        .px(rems(1.5))
-        .py(rems(1.25))
         .bg(move || nsh_base::theme().background)
-        .rounded_tl(px(RADIUS_XL_PT))
+        .style_when(
+            move || is_main_mode.get(),
+            |s| {
+                s.border_l_1()
+                    .border_color(adaptive_color(Palette::divider))
+            },
+        )
+        .style_when(
+            move || !is_main_mode.get(),
+            |s| {
+                s.border_t_1()
+                    .border_color(adaptive_color(Palette::divider))
+            },
+        )
         .child(when(is_main_mode, move || render_page_header(&header_ctx)))
         .child(pages::render_active_page(ctx));
 
@@ -107,78 +144,49 @@ pub fn render_shell(ctx: &UiContext) -> AnyElement {
                 viewport_width.set(bounds.size.width.0);
             }
         })
+        .on_aux_click({
+            let ctx = ctx.clone();
+            move |ev: &AuxClickEvent| match ev.button {
+                AuxClickButton::Back => ctx.dispatch(UiCommand::NavigateBack),
+                AuxClickButton::Forward => ctx.dispatch(UiCommand::NavigateForward),
+                _ => {}
+            }
+        })
         .child(escape_listener)
-        .child(render_title_bar(ctx, is_main_mode))
+        .child(history_listener)
+        .child(when(
+            move || !is_main_mode.get(),
+            render_standalone_title_bar,
+        ))
         .child(workspace)
         .child(dialogs::render_active_dialog(ctx))
         .child(toasts::render_toast_host(ctx))
         .into_element()
 }
 
-fn render_title_bar(ctx: &UiContext, is_main_mode: Memo<bool>) -> AnyElement {
-    let collapsed = ctx.sidebar_collapsed;
-    let ctx_toggle = ctx.clone();
-
+fn render_standalone_title_bar() -> AnyElement {
     let mut brand = view()
         .test_id("titlebar-brand")
         .flex_row()
         .items_center()
-        .flex_shrink(0.0)
-        .child(when(is_main_mode, move || {
-            let ctx_lbl = ctx_toggle.clone();
-            let ctx_press = ctx_toggle.clone();
-            view()
-                .w(rems(CHROME_SIZE_REMS))
-                .h(rems(CHROME_SIZE_REMS))
-                .flex_shrink(0.0)
-                .flex_row()
-                .items_center()
-                .justify_center()
-                // Exclude the button container from native caption drag hit-testing.
-                .window_drag(false)
-                .child(
-                    Button::ghost()
-                        .small()
-                        .test_id("collapse")
-                        .with_style(|b| b.size(rems(1.5)).px(px(0.0)))
-                        .child(dynamic(move || {
-                            let name = if collapsed.get() {
-                                IconName::PanelLeftOpen
-                            } else {
-                                IconName::PanelLeftClose
-                            };
-                            icon(name)
-                                .size(rems(1.0))
-                                .color(adaptive_color(|p| p.foreground))
-                        }))
-                        .optional_accessibility_label(move || {
-                            Some(SharedString::from(ctx_lbl.tr(if collapsed.get() {
-                                "nav.expand"
-                            } else {
-                                "nav.collapse"
-                            })))
-                        })
-                        .on_press(move || ctx_press.dispatch(UiCommand::ToggleSidebar)),
-                )
-        }));
+        .flex_shrink(0.0);
 
     if !cfg!(target_os = "macos") {
-        brand = brand
-            .child(
-                view()
-                    .w(rems(CHROME_SIZE_REMS))
-                    .flex_shrink(0.0)
-                    .flex_row()
-                    .items_center()
-                    .justify_center()
-                    .child(app_icon(24.0).test_id("titlebar-icon")),
-            )
-            .child(
-                text("TapRelay")
-                    .test_id("titlebar-title")
-                    .text_size(TITLE_COMPACT)
-                    .text_color(adaptive_color(|p| p.foreground)),
-            );
+        brand = brand.child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap(rems(0.5))
+                .pl(rems(0.75))
+                .child(app_icon(18.0).test_id("titlebar-icon"))
+                .child(
+                    text("TapRelay")
+                        .test_id("titlebar-title")
+                        .text_size(TITLE_COMPACT)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(adaptive_color(|p| p.foreground)),
+                ),
+        );
     }
 
     #[cfg(not(windows))]
@@ -193,12 +201,29 @@ fn render_title_bar(ctx: &UiContext, is_main_mode: Memo<bool>) -> AnyElement {
 
     #[cfg(windows)]
     {
-        render_windows_title_bar(brand)
+        view()
+            .test_id("title-bar")
+            .w_full()
+            .h(rems(CHROME_SIZE_REMS))
+            .flex_shrink(0.0)
+            .flex_row()
+            .items_center()
+            .child(
+                view()
+                    .flex_1()
+                    .h_full()
+                    .flex_row()
+                    .items_center()
+                    .window_drag(true)
+                    .child(brand),
+            )
+            .child(render_windows_caption_buttons())
+            .into_element()
     }
 }
 
 #[cfg(windows)]
-fn render_windows_title_bar(brand: View) -> AnyElement {
+fn render_windows_caption_buttons() -> AnyElement {
     use nsh_core::{
         desktop::{WindowControl, WindowMode},
         element::desktop::current_window,
@@ -272,45 +297,61 @@ fn render_windows_title_bar(brand: View) -> AnyElement {
     });
 
     view()
-        .test_id("title-bar")
-        .w_full()
-        .h(rems(CHROME_SIZE_REMS))
+        .test_id("window-controls")
+        .h_full()
         .flex_shrink(0.0)
         .flex_row()
         .items_center()
-        .child(
-            view()
-                .flex_1()
-                .h_full()
-                .flex_row()
-                .items_center()
-                .window_drag(true)
-                .child(brand),
-        )
-        .child(
-            view()
-                .test_id("window-controls")
-                .h_full()
-                .flex_shrink(0.0)
-                .flex_row()
-                .items_center()
-                .child(caption_button(
-                    "minimize",
-                    "Minimize",
-                    IconName::WindowMinimize,
-                    WindowControl::Minimize,
-                    false,
-                ))
-                .child(max_restore)
-                .child(caption_button(
-                    "close",
-                    "Close",
-                    IconName::WindowClose,
-                    WindowControl::Close,
-                    true,
-                )),
-        )
+        .window_drag(false)
+        .child(caption_button(
+            "minimize",
+            "Minimize",
+            IconName::WindowMinimize,
+            WindowControl::Minimize,
+            false,
+        ))
+        .child(max_restore)
+        .child(caption_button(
+            "close",
+            "Close",
+            IconName::WindowClose,
+            WindowControl::Close,
+            true,
+        ))
         .into_element()
+}
+
+fn make_collapse_button(ctx: &UiContext) -> Button {
+    let ctx_lbl = ctx.clone();
+    let ctx_press = ctx.clone();
+    let collapsed = ctx.sidebar_collapsed;
+    Button::ghost()
+        .small()
+        .test_id("collapse")
+        .with_style(|b| {
+            b.size(rems(SIDEBAR_ITEM_SIZE_REMS))
+                .px(px(0.0))
+                .py(px(0.0))
+                .rounded(px(RADIUS_MD_PT))
+        })
+        .child(dynamic(move || {
+            let name = if collapsed.get() {
+                IconName::PanelLeftOpen
+            } else {
+                IconName::PanelLeftClose
+            };
+            icon(name)
+                .size(rems(1.0))
+                .color(adaptive_color(|p| p.muted_foreground))
+        }))
+        .optional_accessibility_label(move || {
+            Some(SharedString::from(ctx_lbl.tr(if collapsed.get() {
+                "nav.expand"
+            } else {
+                "nav.collapse"
+            })))
+        })
+        .on_press(move || ctx_press.dispatch(UiCommand::ToggleSidebar))
 }
 
 fn render_navigation(ctx: &UiContext) -> AnyElement {
@@ -325,6 +366,68 @@ fn render_navigation(ctx: &UiContext) -> AnyElement {
     let nav_state = computed(move || (locale.get(), collapsed.get()));
     let tips = TooltipGroup::column();
 
+    #[cfg(windows)]
+    let sidebar_header = view()
+        .w_full()
+        .h(rems(CHROME_SIZE_REMS))
+        .flex_shrink(0.0)
+        .px(rems(SIDEBAR_PADDING_REMS))
+        .flex_row()
+        .items_center()
+        .window_drag(true)
+        .child(
+            view()
+                .flex_shrink(0.0)
+                .window_drag(false)
+                .child(make_collapse_button(ctx)),
+        );
+
+    #[cfg(not(windows))]
+    let sidebar_header = {
+        let ctx_header = ctx.clone();
+        dynamic(move || {
+            let (_loc, is_collapsed) = nav_state.get();
+            let ctx_btn = ctx_header.clone();
+            untracked(move || {
+                if is_collapsed {
+                    let collapse_btn = make_collapse_button(&ctx_btn);
+                    view()
+                        .w_full()
+                        .flex_shrink(0.0)
+                        .child(
+                            view()
+                                .w_full()
+                                .h(rems(CHROME_SIZE_REMS))
+                                .flex_shrink(0.0)
+                                .window_drag(true),
+                        )
+                        .child(
+                            view()
+                                .w_full()
+                                .px(rems(SIDEBAR_PADDING_REMS))
+                                .pt(rems(0.5))
+                                .child(collapse_btn),
+                        )
+                        .into_element()
+                } else {
+                    let collapse_btn = make_collapse_button(&ctx_btn);
+                    nsh_base::title_bar()
+                        .w_full()
+                        .h(rems(CHROME_SIZE_REMS))
+                        .px(rems(SIDEBAR_PADDING_REMS))
+                        .child(view().flex_1())
+                        .child(
+                            view()
+                                .flex_shrink(0.0)
+                                .window_drag(false)
+                                .child(collapse_btn),
+                        )
+                        .into_element()
+                }
+            })
+        })
+    };
+
     let make_item = {
         let ctx = ctx.clone();
         move |test_id: &'static str, page: usize, icon_name: IconName| -> AnyElement {
@@ -334,12 +437,21 @@ fn render_navigation(ctx: &UiContext) -> AnyElement {
                 let (_loc, is_collapsed) = nav_state.get();
                 let ctx_press = ctx.clone();
                 let label_str = SharedString::from(untracked(|| ctx.tr(TITLES[page])));
-                let ink = move || {
+                let icon_ink = move || {
                     adaptive_color(|p| {
                         if selected.get() {
                             p.primary
                         } else {
-                            p.sidebar_foreground
+                            p.muted_foreground
+                        }
+                    })
+                };
+                let label_ink = move || {
+                    adaptive_color(|p| {
+                        if selected.get() {
+                            p.foreground
+                        } else {
+                            p.muted_foreground
                         }
                     })
                 };
@@ -354,7 +466,8 @@ fn render_navigation(ctx: &UiContext) -> AnyElement {
                             ctx_press.dispatch(UiCommand::App(Action::Navigate, page.to_string()))
                         })
                         .with_style(move |b| {
-                            b.h(rems(2.0))
+                            b.h(rems(SIDEBAR_ITEM_SIZE_REMS))
+                                .gap(rems(0.625))
                                 .rounded(px(RADIUS_MD_PT))
                                 .bg(move || {
                                     if selected.get() {
@@ -365,8 +478,10 @@ fn render_navigation(ctx: &UiContext) -> AnyElement {
                                 })
                                 .hover(|s| s.bg(shell_nav_hover_bg()))
                                 .active(|s| s.bg(shell_nav_active_bg()))
-                                .when(is_collapsed, |b| b.px(rems(0.375)))
-                                .when(!is_collapsed, |b| b.px(rems(0.5)))
+                                .when(is_collapsed, |b| b.px(px(0.0)).justify_center())
+                                .when(!is_collapsed, |b| {
+                                    b.px(rems(SIDEBAR_ICON_INSET_REMS)).justify_start()
+                                })
                         });
 
                     btn = if page == 3 {
@@ -374,15 +489,15 @@ fn render_navigation(ctx: &UiContext) -> AnyElement {
                     } else {
                         btn.grouped_tooltip(tips, label_str.clone())
                     };
-                    btn = btn.child(icon(icon_name).size(rems(1.0)).color(ink));
+                    btn = btn.child(icon(icon_name).size(rems(1.0)).color(icon_ink));
                     if !is_collapsed {
-                        btn = btn.justify_start().child(
+                        btn = btn.child(
                             text(label_str)
                                 .flex_1()
                                 .text_size(CONTROL_SMALL)
                                 .line_height(CONTROL_LINE_HEIGHT)
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(ink)
+                                .text_color(label_ink)
                                 .truncate(),
                         );
                     }
@@ -410,18 +525,16 @@ fn render_navigation(ctx: &UiContext) -> AnyElement {
         .element_ref(&nav_ref)
         .w(move || {
             if collapsed.get() {
-                rems(CHROME_SIZE_REMS)
+                rems(SIDEBAR_COLLAPSED_REMS)
             } else {
-                rems(11.0)
+                rems(SIDEBAR_EXPANDED_REMS)
             }
         })
         .h_full()
         .flex_shrink(0.0)
-        .py(rems(0.5))
-        .px(rems(SIDEBAR_PADDING_REMS))
-        .gap(rems(0.75))
         .overflow_hidden()
         .text_color(adaptive_color(|p| p.sidebar_foreground))
+        .child(sidebar_header)
         .child(
             scroll()
                 .test_id("navigation-menu")
@@ -429,9 +542,22 @@ fn render_navigation(ctx: &UiContext) -> AnyElement {
                 .flex_1()
                 .min_h(px(0.0))
                 .scrollbar(taprelay_scrollbar_theme(false))
-                .child(menu_list),
+                .child(
+                    view()
+                        .w_full()
+                        .px(rems(SIDEBAR_PADDING_REMS))
+                        .py(rems(SIDEBAR_PADDING_REMS))
+                        .child(menu_list),
+                ),
         )
-        .child(view().w_full().flex_shrink(0.0).child(settings_item))
+        .child(
+            view()
+                .w_full()
+                .flex_shrink(0.0)
+                .px(rems(SIDEBAR_PADDING_REMS))
+                .pb(rems(SIDEBAR_PADDING_REMS))
+                .child(settings_item),
+        )
         .into_element()
 }
 
@@ -441,8 +567,6 @@ struct HeaderShape {
     page: i32,
     mapping_editor: bool,
     mapping_new: bool,
-    groups_editor: bool,
-    groups_new: bool,
 }
 
 fn render_page_header(ctx: &UiContext) -> AnyElement {
@@ -453,13 +577,10 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
             page: u.page,
             mapping_editor: u.mapping.editor,
             mapping_new: u.mapping.new_mapping,
-            groups_editor: u.groups.editor_open,
-            groups_new: u.groups.selected_id.is_empty(),
         })
     });
 
     let groups_busy = computed(move || ui.with(|u| u.groups.busy));
-    let groups_saving = computed(move || ui.with(|u| u.groups.saving));
     let mapping_busy = computed(move || ui.with(|u| u.mapping.busy));
     let mapping_open = computed(move || ui.with(|u| u.mapping.open));
     let mapping_saving = computed(move || ui.with(|u| u.mapping.saving));
@@ -470,13 +591,16 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
         let ctx = ctx.clone();
         untracked(move || {
             let page_idx = (current.page.clamp(0, 4)) as usize;
-            let mut heading_row = view()
-                .test_id("page-heading-row")
-                .w_full()
+            let mut heading_content = view()
+                .flex_1()
+                .min_w(px(0.0))
+                .h_full()
                 .flex_row()
                 .items_center()
                 .gap(rems(0.75))
-                .flex_shrink(0.0);
+                .pl(rems(1.5))
+                .when(cfg!(not(windows)), |v| v.pr(rems(1.5)))
+                .window_drag(true);
 
             let mut crumbs = vec![ctx.tr(TITLES[page_idx])];
             if current.page == 1 && current.mapping_editor {
@@ -487,34 +611,11 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
                     "common.edit"
                 }));
             }
-            if current.page == 4 && current.groups_editor {
-                crumbs.push(ctx.tr(if current.groups_new {
-                    "common.new"
-                } else {
-                    "common.edit"
-                }));
-            }
 
             let last = crumbs.len() - 1;
             for (index, crumb) in crumbs.into_iter().enumerate() {
-                if current.page == 4 && current.groups_editor && index == 0 {
-                    let ctx_back = ctx.clone();
-                    heading_row = heading_row.child(
-                        Button::link()
-                            .test_id("group-breadcrumb")
-                            .accessibility_label(crumb.clone())
-                            .disabled(groups_saving)
-                            .text_color(adaptive_color(|p| p.muted_foreground))
-                            .with_style(|b| b.px(px(0.0)))
-                            .child(text(crumb).text_size(BODY))
-                            .on_press(move || {
-                                ctx_back.dispatch(UiCommand::Group("cancel", String::new()))
-                            }),
-                    );
-                    continue;
-                }
                 if index > 0 {
-                    heading_row = heading_row.child(
+                    heading_content = heading_content.child(
                         icon(IconName::ChevronRight)
                             .size(rems(0.875))
                             .color(adaptive_color(|p| p.muted_foreground)),
@@ -530,101 +631,132 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
                 if index > 0 {
                     label = label.test_id(&format!("breadcrumb-{}", index - 1));
                 }
-                heading_row = heading_row.child(label);
+                heading_content = heading_content.child(label);
             }
 
             if current.page == 2 {
-                heading_row = heading_row.child(pages::render_bluetooth_status(&ctx));
+                heading_content = heading_content.child(pages::render_bluetooth_status(&ctx));
             }
 
             if current.page == 1 && !current.mapping_editor {
                 let ctx_select = ctx.clone();
-                heading_row = heading_row.child(
-                    SegmentedControl::new(
-                        mapping_open,
-                        [
-                            SegmentOption::new(false, ctx.tr("nav.builtin"))
-                                .test_id("mappings-back"),
-                            SegmentOption::new(true, ctx.tr("mappings.title"))
-                                .test_id("custom-mappings"),
-                        ],
-                    )
-                    .accessibility_label(ctx.tr("nav.bindings"))
-                    .disabled(move || {
-                        if mapping_open.get() {
-                            mapping_saving.get()
-                        } else {
-                            groups_busy.get()
-                        }
-                    })
-                    .on_change(move |custom| {
-                        ctx_select.dispatch(UiCommand::Mapping(
-                            if *custom { "open" } else { "back" },
-                            String::new(),
-                        ))
-                    }),
+                heading_content = heading_content.child(
+                    view().flex_shrink(0.0).window_drag(false).child(
+                        SegmentedControl::new(
+                            mapping_open,
+                            [
+                                SegmentOption::new(false, ctx.tr("nav.builtin"))
+                                    .test_id("mappings-back"),
+                                SegmentOption::new(true, ctx.tr("mappings.title"))
+                                    .test_id("custom-mappings"),
+                            ],
+                        )
+                        .accessibility_label(ctx.tr("nav.bindings"))
+                        .disabled(move || {
+                            if mapping_open.get() {
+                                mapping_saving.get()
+                            } else {
+                                groups_busy.get()
+                            }
+                        })
+                        .on_change(move |custom| {
+                            ctx_select.dispatch(UiCommand::Mapping(
+                                if *custom { "open" } else { "back" },
+                                String::new(),
+                            ))
+                        }),
+                    ),
                 );
             }
-            heading_row = heading_row.child(view().flex_1());
+            heading_content = heading_content.child(view().flex_1());
 
+            let mut actions: Vec<AnyElement> = Vec::new();
+            let mut action_divider_inside = false;
             match current.page {
-                0 => heading_row = heading_row.child(pages::overview::render_controls(&ctx)),
                 1 => {
                     if current.mapping_editor {
                         let ctx_back = ctx.clone();
                         let back_label = SharedString::from(ctx.tr("common.back"));
-                        heading_row = heading_row.child(
+                        actions.push(
                             Button::secondary()
+                                .small()
                                 .test_id("mapping-back")
                                 .label(back_label.clone())
                                 .accessibility_label(back_label)
                                 .disabled(mapping_saving)
                                 .on_press(move || {
                                     ctx_back.dispatch(UiCommand::Mapping("back", String::new()))
-                                }),
+                                })
+                                .into_element(),
                         );
                     } else {
+                        action_divider_inside = true;
                         let ctx = ctx.clone();
-                        heading_row = heading_row.child(when(mapping_open, move || {
-                            let create_ref = element_ref();
-                            ctx.register_element("mapping-create", create_ref);
-                            let ctx_create = ctx.clone();
-                            let ctx_focus = ctx.clone();
-                            let new_label = SharedString::from(ctx.tr("common.new"));
-                            Button::primary()
-                                .test_id("mapping-create")
-                                .element_ref(&create_ref)
-                                .icon(IconName::Plus)
-                                .icon_scale(0.875)
-                                .label(new_label.clone())
-                                .accessibility_label(new_label)
-                                .disabled(mapping_busy)
-                                .with_style(move |b| {
-                                    b.on_layout(move |_: &Bounds<Points>| {
-                                        if ctx_focus.take_pending_focus("mapping-create") {
-                                            create_ref.focus();
-                                        }
+                        actions.push(
+                            when(mapping_open, move || {
+                                let create_ref = element_ref();
+                                ctx.register_element("mapping-create", create_ref);
+                                let ctx_create = ctx.clone();
+                                let ctx_focus = ctx.clone();
+                                let new_label = SharedString::from(ctx.tr("common.new"));
+                                let create_btn = Button::secondary()
+                                    .small()
+                                    .test_id("mapping-create")
+                                    .element_ref(&create_ref)
+                                    .icon(IconName::Plus)
+                                    .icon_scale(0.875)
+                                    .label(new_label.clone())
+                                    .accessibility_label(new_label)
+                                    .disabled(mapping_busy)
+                                    .with_style(move |b| {
+                                        b.on_layout(move |_: &Bounds<Points>| {
+                                            if ctx_focus.take_pending_focus("mapping-create") {
+                                                create_ref.focus();
+                                            }
+                                        })
                                     })
-                                })
-                                .on_press(move || {
-                                    ctx_create.dispatch(UiCommand::Mapping("create", String::new()))
-                                })
-                        }));
+                                    .on_press(move || {
+                                        ctx_create
+                                            .dispatch(UiCommand::Mapping("create", String::new()))
+                                    });
+                                #[cfg(windows)]
+                                {
+                                    view()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(rems(0.5))
+                                        .child(create_btn)
+                                        .child(
+                                            view()
+                                                .w(px(1.0))
+                                                .h(rems(0.875))
+                                                .flex_shrink(0.0)
+                                                .ml(rems(0.25))
+                                                .bg(adaptive_color(Palette::divider)),
+                                        )
+                                        .into_element()
+                                }
+                                #[cfg(not(windows))]
+                                {
+                                    create_btn.into_element()
+                                }
+                            })
+                            .into_element(),
+                        );
                     }
                 }
                 2 => {
-                    for action_el in pages::render_receiver_actions(&ctx) {
-                        heading_row = heading_row.child(action_el);
-                    }
+                    actions.extend(pages::render_receiver_actions(&ctx));
                 }
-                4 if !current.groups_editor => {
+                4 => {
                     let create_ref = element_ref();
                     ctx.register_element("group-create", create_ref);
                     let ctx_create = ctx.clone();
                     let ctx_focus = ctx.clone();
                     let new_label = SharedString::from(ctx.tr("common.new"));
-                    heading_row = heading_row.child(
-                        Button::primary()
+                    actions.push(
+                        Button::secondary()
+                            .small()
                             .test_id("group-create")
                             .element_ref(&create_ref)
                             .icon(IconName::Plus)
@@ -641,25 +773,66 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
                             })
                             .on_press(move || {
                                 ctx_create.dispatch(UiCommand::Group("create", String::new()))
-                            }),
+                            })
+                            .into_element(),
                     );
                 }
                 _ => {}
             }
 
-            let mut header = view()
+            if !actions.is_empty() {
+                let mut actions_row = view()
+                    .flex_row()
+                    .items_center()
+                    .flex_shrink(0.0)
+                    .gap(rems(0.5))
+                    .window_drag(false)
+                    .when(cfg!(windows), |v| v.mr(rems(0.5)));
+                for action in actions {
+                    actions_row = actions_row.child(action);
+                }
+                #[cfg(windows)]
+                if !action_divider_inside {
+                    actions_row = actions_row.child(
+                        view()
+                            .w(px(1.0))
+                            .h(rems(0.875))
+                            .flex_shrink(0.0)
+                            .ml(rems(0.25))
+                            .bg(adaptive_color(Palette::divider)),
+                    );
+                }
+                #[cfg(not(windows))]
+                let _ = action_divider_inside;
+                heading_content = heading_content.child(actions_row);
+            }
+
+            #[cfg(windows)]
+            let heading_row = view()
+                .test_id("page-heading-row")
+                .w_full()
+                .h(rems(CHROME_SIZE_REMS))
+                .flex_row()
+                .items_center()
+                .flex_shrink(0.0)
+                .child(heading_content)
+                .child(render_windows_caption_buttons());
+
+            #[cfg(not(windows))]
+            let heading_row = nsh_base::title_bar()
+                .test_id("page-heading-row")
+                .w_full()
+                .h(rems(CHROME_SIZE_REMS))
+                .flex_shrink(0.0)
+                .child(heading_content);
+
+            let header = view()
                 .test_id("page-header")
                 .w_full()
-                .gap(rems(0.5))
                 .flex_shrink(0.0)
+                .border_b_1()
+                .border_color(adaptive_color(Palette::divider))
                 .child(heading_row);
-
-            if current.page == 2 {
-                header = header.child(pages::render_receiver_description(
-                    &ctx,
-                    Some("page-description"),
-                ));
-            }
 
             header.into_element()
         })
@@ -672,6 +845,6 @@ fn page_heading(label: String) -> Text {
         .role(AccessibilityRole::Header)
         .accessibility_level(1u32)
         .font_weight(FontWeight::SEMIBOLD)
-        .text_size(TITLE)
+        .text_size(BODY)
         .text_color(adaptive_color(|p| p.foreground))
 }

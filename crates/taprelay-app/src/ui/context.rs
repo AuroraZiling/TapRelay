@@ -39,6 +39,9 @@ pub enum UiCommand {
     SetGroupDraftName(String),
     SetMappingDraftName(String),
     ToggleSidebar,
+    OpenCustomMappings,
+    NavigateBack,
+    NavigateForward,
 }
 
 // `BindingCommand` in `taprelay-app` intentionally omits `Debug`.
@@ -85,20 +88,38 @@ impl fmt::Debug for UiCommand {
                 f.debug_tuple("SetMappingDraftName").field(name).finish()
             }
             Self::ToggleSidebar => f.write_str("ToggleSidebar"),
+            Self::OpenCustomMappings => f.write_str("OpenCustomMappings"),
+            Self::NavigateBack => f.write_str("NavigateBack"),
+            Self::NavigateForward => f.write_str("NavigateForward"),
         }
+    }
+}
+
+const MAX_NAV_HISTORY: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NavRoute {
+    page: i32,
+    mappings: bool,
+}
+
+impl NavRoute {
+    fn from_ui(ui: &Presentation) -> Option<Self> {
+        (ui.mode == 2).then_some(Self {
+            page: ui.page.clamp(0, 4),
+            mappings: ui.page == 1 && ui.mapping.open,
+        })
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Editor {
-    Group,
     Mapping,
 }
 
 impl Editor {
     pub(super) fn visible(ui: &Presentation) -> Option<Self> {
         match (ui.mode, ui.page) {
-            (2, 4) if ui.groups.editor_open => Some(Self::Group),
             (2, 1) if ui.mapping.open && ui.mapping.editor => Some(Self::Mapping),
             _ => None,
         }
@@ -154,10 +175,12 @@ struct UiState {
     icon_sources: HashMap<String, (std::sync::Arc<crate::platform::IconPixels>, ImageSrc)>,
     group_focus_request: i32,
     mapping_focus_request: i32,
-    group_editor_focus: Option<EditorFocus>,
     mapping_editor_focus: Option<EditorFocus>,
     scopes_seeded: bool,
     pending_focus: Option<String>,
+    nav_history: Vec<NavRoute>,
+    nav_index: usize,
+    nav_stepping: bool,
     auto_pump: bool,
     quitting: bool,
     #[cfg(test)]
@@ -255,10 +278,12 @@ impl UiContext {
                 icon_sources: HashMap::new(),
                 group_focus_request: 0,
                 mapping_focus_request: 0,
-                group_editor_focus: None,
                 mapping_editor_focus: None,
                 scopes_seeded: true,
                 pending_focus: None,
+                nav_history: Vec::new(),
+                nav_index: 0,
+                nav_stepping: false,
                 auto_pump: true,
                 quitting: false,
                 #[cfg(test)]
@@ -496,6 +521,14 @@ impl UiContext {
                 self.browse_group_app();
                 return;
             }
+            UiCommand::NavigateBack => {
+                self.step_history(true);
+                return;
+            }
+            UiCommand::NavigateForward => {
+                self.step_history(false);
+                return;
+            }
             _ => {}
         }
 
@@ -560,9 +593,19 @@ impl UiContext {
                     }
                     res
                 }
+                UiCommand::OpenCustomMappings => {
+                    let result = state.controller.action(&mut ui, Action::Navigate, "1");
+                    if result.is_ok() && ui.mode == 2 && ui.page == 1 && !ui.mapping.leave_open {
+                        ui.mapping.open = true;
+                        ui.mapping.error = String::new();
+                    }
+                    result
+                }
                 UiCommand::SetGroupDraftName(_)
                 | UiCommand::SetMappingDraftName(_)
-                | UiCommand::ToggleSidebar => unreachable!(),
+                | UiCommand::ToggleSidebar
+                | UiCommand::NavigateBack
+                | UiCommand::NavigateForward => unreachable!(),
             };
 
             if let Some((id, groups)) = optimistic_scope {
@@ -576,8 +619,10 @@ impl UiContext {
             let had_error = result.is_err();
             if let Err(error) = result {
                 match &cmd {
-                    UiCommand::Group(..)
-                        if ui.groups.editor_open || ui.groups.confirming_delete =>
+                    UiCommand::Group(command, _)
+                        if ui.groups.confirming_delete
+                            || (!ui.groups.selected_id.is_empty()
+                                && *command != "request-delete") =>
                     {
                         ui.groups.form_error = error.to_string();
                     }
@@ -597,8 +642,8 @@ impl UiContext {
                 plan.scope_assignments = Some(current_scopes);
             }
             if had_error {
-                if matches!(cmd, UiCommand::Group("save" | "save-leave", _))
-                    && plan.ui.groups.editor_open
+                if matches!(cmd, UiCommand::Group("rename" | "save", _))
+                    && !plan.ui.groups.selected_id.is_empty()
                 {
                     plan.focus_targets.push("group-name-input".to_owned());
                 } else if matches!(cmd, UiCommand::Mapping("save" | "save-leave", _))
@@ -612,6 +657,76 @@ impl UiContext {
                     plan.focus_targets.push(target.to_owned());
                 }
             }
+            plan
+        };
+
+        self.apply_sync(plan);
+    }
+
+    fn step_history(&self, back: bool) {
+        if self.recording.get_untracked() || self.active_dialog.get_untracked() != 0 {
+            return;
+        }
+        let ui = self.ui.get_untracked();
+        if ui.mode != 2 || ui.groups.saving || ui.mapping.saving {
+            return;
+        }
+        if back && ui.page == 1 && ui.mapping.open && ui.mapping.editor {
+            self.dispatch(UiCommand::Mapping("back", String::new()));
+            return;
+        }
+        if !back && Editor::visible(&ui).is_some() {
+            return;
+        }
+
+        let current_scopes = self.scope_assignments.get_untracked();
+        let plan = {
+            let mut state = self.inner.borrow_mut();
+            let target_index = if back {
+                state.nav_index.checked_sub(1)
+            } else {
+                (state.nav_index + 1 < state.nav_history.len()).then_some(state.nav_index + 1)
+            };
+            let Some(target_index) = target_index else {
+                return;
+            };
+            let target = state.nav_history[target_index];
+            state.nav_stepping = true;
+            let mut ui = self.ui.get_untracked();
+            state.controller.runtime.poll();
+            if let Some(win_ref) = state.window_ref.clone()
+                && !state.controller.hidden
+            {
+                window::sync_geometry_from_window(
+                    &win_ref,
+                    &mut state.geometry_tracker,
+                    &mut ui.geometry,
+                );
+            }
+            state.controller.runtime.consume_ui_input();
+            let result =
+                state
+                    .controller
+                    .action(&mut ui, Action::Navigate, &target.page.to_string());
+            if result.is_ok()
+                && target.page == 1
+                && target.mappings
+                && ui.mode == 2
+                && ui.page == 1
+                && !ui.mapping.leave_open
+            {
+                ui.mapping.open = true;
+                ui.mapping.error = String::new();
+            }
+            if let Err(error) = result {
+                state.controller.command_error(&error);
+            }
+            state.controller.sync(&mut ui);
+            if NavRoute::from_ui(&ui) == Some(target) {
+                state.nav_index = target_index;
+            }
+            let plan = Self::build_sync_plan(&mut state, ui, &current_scopes);
+            state.nav_stepping = false;
             plan
         };
 
@@ -829,15 +944,16 @@ impl UiContext {
     }
 
     fn browse_group_app(&self) {
-        let (editor_request, prompt) = {
+        let (snap_id, editor_request, prompt) = {
             let mut state = self.inner.borrow_mut();
             let ui = self.ui.get_untracked();
-            if !ui.groups.editor_open || ui.groups.busy || state.controller.recording() {
+            if ui.groups.selected_id.is_empty() || ui.groups.busy || state.controller.recording() {
                 return;
             }
             state.controller.runtime.poll();
             state.controller.runtime.consume_ui_input();
             (
+                ui.groups.selected_id.clone(),
                 ui.groups.focus_request,
                 state.controller.tr("groups.browse"),
             )
@@ -850,7 +966,9 @@ impl UiContext {
                 .open_file()
                 .await;
             let current = this.ui.get_untracked();
-            if !current.groups.editor_open || current.groups.focus_request != editor_request {
+            if current.groups.selected_id != snap_id
+                || current.groups.focus_request != editor_request
+            {
                 return;
             }
             match result {
@@ -931,13 +1049,7 @@ impl UiContext {
         let mut focus_targets = Vec::new();
         if ui.groups.focus_request != state.group_focus_request {
             state.group_focus_request = ui.groups.focus_request;
-            if ui.groups.editor_open {
-                let trigger = if ui.groups.selected_id.is_empty() {
-                    "group-create".to_owned()
-                } else {
-                    format!("group-edit-{}", ui.groups.selected_id)
-                };
-                state.group_editor_focus = Some(EditorFocus::new(trigger));
+            if !ui.groups.selected_id.is_empty() {
                 focus_targets.push("group-name-input".to_owned());
             }
         }
@@ -959,12 +1071,6 @@ impl UiContext {
                 };
                 focus_targets.push(target.to_owned());
             }
-        }
-        if let Some(focus) = &mut state.group_editor_focus
-            && let Some(trigger) =
-                focus.take_restore(ui.groups.editor_open, ui.mode == 2 && ui.page == 4)
-        {
-            focus_targets.push(trigger);
         }
         if let Some(focus) = &mut state.mapping_editor_focus
             && let Some(trigger) = focus.take_restore(
@@ -1012,6 +1118,23 @@ impl UiContext {
         let recording = state.controller.recording();
         if !recording {
             state.cancel_rect_in_window = None;
+        }
+
+        if !state.nav_stepping
+            && let Some(current) = NavRoute::from_ui(&ui)
+        {
+            if state.nav_history.is_empty() {
+                state.nav_history.push(current);
+                state.nav_index = 0;
+            } else if state.nav_history[state.nav_index] != current {
+                state.nav_history.truncate(state.nav_index + 1);
+                state.nav_history.push(current);
+                state.nav_index = state.nav_history.len() - 1;
+                if state.nav_history.len() > MAX_NAV_HISTORY {
+                    state.nav_history.remove(0);
+                    state.nav_index = state.nav_index.saturating_sub(1);
+                }
+            }
         }
 
         SyncPlan {

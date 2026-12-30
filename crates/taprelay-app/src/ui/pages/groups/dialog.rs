@@ -15,7 +15,14 @@ pub fn group_delete_dialog_modal(ctx: &UiContext) -> ModalCard {
     let dialog_title = computed({
         let ctx = ctx.clone();
         move || {
-            let name = ui.with(|u| u.groups.selected_name.clone());
+            let name = ui.with(|u| {
+                u.groups
+                    .groups
+                    .iter()
+                    .find(|g| g.id == u.groups.delete_target_id)
+                    .map(|g| g.name.clone())
+                    .unwrap_or_else(|| u.groups.selected_name.clone())
+            });
             SharedString::from(format!("{} — {}", ctx.tr("groups.delete"), name))
         }
     });

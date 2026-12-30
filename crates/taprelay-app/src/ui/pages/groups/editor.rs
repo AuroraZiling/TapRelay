@@ -1,23 +1,30 @@
 use std::collections::{HashMap, HashSet};
 
-use nsh_core::{LiveRegion, prelude::*};
+use nsh_core::{FadingEdge, LiveRegion, prelude::*};
 use taprelay_core::foreground_app::executable_identity;
 use taprelay_ui::{
-    ActionAlert, Button, Card, IconName, PageScroll, SegmentOption, SegmentedControl,
-    adaptive_color, checkbox_row, empty_state, icon, reactive_tooltip, text_field,
-    typography::{BODY_SMALL, CONTROL_LINE_HEIGHT, CONTROL_SMALL, DESCRIPTION, DESCRIPTION_SMALL},
+    ActionAlert, Button, ButtonSize, IconName, Palette, RADIUS_LG_PT, RADIUS_SM_PT, SegmentOption,
+    SegmentedControl, adaptive_color, checkbox_row, empty_state, icon, reactive_tooltip,
+    taprelay_scrollbar_theme, text_field,
+    typography::{
+        BODY_SMALL, CONTROL_LINE_HEIGHT, CONTROL_SMALL, DESCRIPTION, DESCRIPTION_COMPACT,
+        DESCRIPTION_SMALL,
+    },
 };
 
 use crate::ui::context::{UiCommand, UiContext};
 
-pub fn render_group_editor(ctx: &UiContext) -> AnyElement {
+pub fn render_group_detail(ctx: &UiContext) -> AnyElement {
     let ui = ctx.ui;
-    let busy = computed(move || ui.with(|u| u.groups.busy || u.groups.saving));
+    let busy = computed(move || ui.with(|u| u.groups.busy));
     let saving = computed(move || ui.with(|u| u.groups.saving));
     let choosing_running = computed(move || ui.with(|u| u.groups.choosing_running));
+    let selected_id = computed(move || ui.with(|u| u.groups.selected_id.clone()));
     let selected_count = computed(move || ui.with(|u| u.groups.foreground_apps.len()));
+    let has_error = computed(move || ui.with(|u| !u.groups.error.is_empty()));
     let has_form_error = computed(move || ui.with(|u| !u.groups.form_error.is_empty()));
     let draft_name = computed(move || ui.with(|u| u.groups.selected_name.clone()));
+
     let name_placeholder = computed({
         let ctx = ctx.clone();
         move || ctx.tr("groups.name_example")
@@ -31,65 +38,221 @@ pub fn render_group_editor(ctx: &UiContext) -> AnyElement {
     ctx.register_element("group-name-input", name_input_ref);
     ctx.register_element("group-name", name_input_ref);
 
+    let name_focused = signal(false);
     let ctx_input_chg = ctx.clone();
     let ctx_input_sub = ctx.clone();
+    let ctx_input_blur = ctx.clone();
 
-    // `SubmitBehavior::Submit` prevents Enter from blurring the field when name validation fails.
     let name_field = text_field()
         .test_id("group-name")
         .element_ref(&name_input_ref)
         .value(draft_name)
         .placeholder(name_placeholder)
         .label(name_label)
-        .auto_focus(true)
+        .font_weight(FontWeight::MEDIUM)
         .disabled(busy)
         .submit_behavior(SubmitBehavior::Submit)
+        .on_focus(move || name_focused.set(true))
+        .on_blur(move || {
+            name_focused.set(false);
+            if ctx_input_blur.active_dialog.get_untracked() != 0 {
+                return;
+            }
+            let needs_commit = ctx_input_blur.ui.with_untracked(|u| {
+                let id = &u.groups.selected_id;
+                if id.is_empty() || u.groups.busy {
+                    return false;
+                }
+                u.groups
+                    .groups
+                    .iter()
+                    .find(|g| &g.id == id)
+                    .is_some_and(|g| g.name != u.groups.selected_name.trim())
+            });
+            if needs_commit {
+                ctx_input_blur.dispatch(UiCommand::Group("rename", String::new()));
+            }
+        })
         .on_change(move |next: &str| {
             ctx_input_chg.dispatch(UiCommand::SetGroupDraftName(next.to_owned()));
         })
         .on_submit(move |_: &str| {
-            let can_save = ctx_input_sub
+            let can_rename = ctx_input_sub
                 .ui
-                .with_untracked(|u| u.groups.editor_open && !u.groups.saving && !u.groups.busy)
+                .with_untracked(|u| !u.groups.selected_id.is_empty() && !u.groups.busy)
                 && ctx_input_sub.active_dialog.get_untracked() == 0;
-            if can_save {
-                ctx_input_sub.dispatch(UiCommand::Group("save", String::new()));
+            if can_rename {
+                ctx_input_sub.dispatch(UiCommand::Group("rename", String::new()));
             }
         });
 
-    let name_row = view()
+    let ctx_revert = ctx.clone();
+    let revert_listener = when(name_focused, move || {
+        let ctx_revert = ctx_revert.clone();
+        on_key_with(
+            "escape",
+            KeyOptions {
+                when: nsh_core::keymap::When::Always,
+                ..KeyOptions::default()
+            },
+            move |_| {
+                if ctx_revert.active_dialog.get_untracked() == 0
+                    && !ctx_revert.recording.get_untracked()
+                {
+                    ctx_revert.dispatch(UiCommand::Group("revert-name", String::new()));
+                }
+            },
+        );
+        view().hidden()
+    });
+
+    let ctx_del = ctx.clone();
+    let delete_slot = dynamic(move || {
+        let id = selected_id.get();
+        let ctx_del = ctx_del.clone();
+        untracked(move || {
+            if id.is_empty() {
+                return view().hidden().into_element();
+            }
+            let delete_id = format!("group-delete-{id}");
+            let id_for_name = id.clone();
+            let id_for_tip = id.clone();
+            let id_for_cmd = id;
+            let ctx_a11y = ctx_del.clone();
+            let ctx_tip = ctx_del.clone();
+            let tip = computed(move || {
+                let name = ui.with(|u| {
+                    u.groups
+                        .groups
+                        .iter()
+                        .find(|g| g.id == id_for_tip)
+                        .map(|g| g.name.clone())
+                        .unwrap_or_else(|| u.groups.selected_name.clone())
+                });
+                SharedString::from(ctx_tip.tr_object("a11y.delete", &name))
+            });
+            Button::danger_ghost()
+                .small()
+                .test_id(delete_id)
+                .icon(IconName::Trash)
+                .optional_accessibility_label(move || {
+                    let name = ui.with(|u| {
+                        u.groups
+                            .groups
+                            .iter()
+                            .find(|g| g.id == id_for_name)
+                            .map(|g| g.name.clone())
+                            .unwrap_or_else(|| u.groups.selected_name.clone())
+                    });
+                    Some(SharedString::from(ctx_a11y.tr_object("a11y.delete", &name)))
+                })
+                .with_style(move |b| b.tooltip(reactive_tooltip(tip)))
+                .disabled(busy)
+                .on_press(move || {
+                    ctx_del.dispatch(UiCommand::Group("request-delete", id_for_cmd.clone()));
+                })
+                .into_element()
+        })
+    });
+
+    let ctx_bindings = ctx.clone();
+    let bindings_strip = dynamic(move || {
+        let id = selected_id.get();
+        let ctx_bindings = ctx_bindings.clone();
+        untracked(move || {
+            let usage_id = format!("group-bindings-{id}");
+            let id_for_items = id;
+            let items = computed(move || {
+                ui.with(|u| {
+                    u.groups
+                        .groups
+                        .iter()
+                        .find(|g| g.id == id_for_items)
+                        .map(|g| g.binding_items.clone())
+                        .unwrap_or_default()
+                })
+            });
+            let unused = computed(move || items.with(Vec::is_empty));
+            view()
+                .test_id(&usage_id)
+                .w_full()
+                .flex_row()
+                .items_center()
+                .flex_wrap()
+                .gap(rems(0.375))
+                .child(
+                    icon(IconName::Keyboard)
+                        .small()
+                        .color(adaptive_color(|p| p.muted_foreground)),
+                )
+                .child(
+                    when(unused, move || {
+                        let ctx_unused = ctx_bindings.clone();
+                        text(move || SharedString::from(ctx_unused.tr("groups.unused")))
+                            .text_size(DESCRIPTION_COMPACT)
+                            .text_color(adaptive_color(|p| p.muted_foreground))
+                    })
+                    .otherwise(move || {
+                        each(
+                            items,
+                            |item: &String| item.clone(),
+                            move |item, _idx| {
+                                view()
+                                    .px(rems(0.4375))
+                                    .py(rems(0.125))
+                                    .rounded(px(RADIUS_SM_PT))
+                                    .bg(adaptive_color(Palette::scope_pill_bg))
+                                    .child(
+                                        text(move || SharedString::from(item.get()))
+                                            .text_size(DESCRIPTION_COMPACT)
+                                            .text_color(adaptive_color(|p| p.muted_foreground))
+                                            .truncate(),
+                                    )
+                            },
+                        )
+                    }),
+                )
+                .into_element()
+        })
+    });
+
+    let detail_header = view()
         .w_full()
-        .flex_row()
-        .items_center()
-        .gap(rems(1.0))
-        .child(
-            text(name_label)
-                .flex_shrink_0()
-                .text_size(BODY_SMALL)
-                .text_color(adaptive_color(|p| p.foreground)),
-        )
+        .gap(rems(0.5))
+        .flex_shrink_0()
         .child(
             view()
-                .flex_1()
-                .max_w(rems(24.0))
-                .min_w(px(0.0))
-                .child(name_field),
-        );
+                .w_full()
+                .flex_row()
+                .items_center()
+                .gap(rems(0.75))
+                .child(
+                    view()
+                        .flex_1()
+                        .max_w(rems(22.0))
+                        .min_w(px(0.0))
+                        .child(name_field),
+                )
+                .child(view().flex_1())
+                .child(delete_slot),
+        )
+        .child(bindings_strip);
 
     let query = signal(String::new());
     let scroll_ref = element_ref();
-    let previous = stored((false, 0));
+    let previous = stored((String::new(), false, 0usize));
     effect(move || {
+        let id = selected_id.get();
         let running = choosing_running.get();
         let count = selected_count.get();
-        let (was_running, old_count) = previous.replace((running, count));
-        // Browsing can add a new file while the Added tab is already filtered.
-        if running != was_running || (!running && count > old_count) {
+        let (prev_id, was_running, old_count) = previous.replace((id.clone(), running, count));
+        // Clear search when switching groups, tabs, or after browsing adds an app.
+        if id != prev_id || running != was_running || (!running && count > old_count) {
             query.set(String::new());
         }
     });
     effect(move || {
-        let _ = (choosing_running.get(), query.get());
+        let _ = (selected_id.get(), choosing_running.get(), query.get());
         scroll_ref.scroll_to(point(px(0.0), px(0.0)), false);
     });
 
@@ -109,6 +272,7 @@ pub fn render_group_editor(ctx: &UiContext) -> AnyElement {
             .test_id("group-tab-selected"),
         ],
     )
+    .size(ButtonSize::Small)
     .test_id("group-tabs")
     .accessibility_label(ctx.tr("nav.groups"))
     .disabled(busy)
@@ -117,137 +281,137 @@ pub fn render_group_editor(ctx: &UiContext) -> AnyElement {
         ctx_tab.dispatch(UiCommand::Group(command, String::new()));
     });
 
-    let ctx_toolbar = ctx.clone();
+    let refresh_label = computed({
+        let ctx = ctx.clone();
+        move || SharedString::from(ctx.tr("groups.refresh"))
+    });
+    let ctx_ref_cmd = ctx.clone();
+    let refresh_btn = Button::ghost()
+        .small()
+        .test_id("group-refresh")
+        .icon(IconName::RefreshCw)
+        .optional_accessibility_label(move || Some(refresh_label.get()))
+        .with_style(move |b| b.tooltip(reactive_tooltip(refresh_label)))
+        .disabled(move || busy.get() || !choosing_running.get())
+        .on_press(move || {
+            ctx_ref_cmd.dispatch(UiCommand::Group("running", String::new()));
+        });
+
     let browse_label = computed({
         let ctx = ctx.clone();
         move || SharedString::from(ctx.tr("groups.browse"))
     });
     let ctx_brw_cmd = ctx.clone();
+    let browse_btn = Button::secondary()
+        .small()
+        .test_id("group-browse")
+        .icon(IconName::FolderOpen)
+        .label(browse_label)
+        .optional_accessibility_label(move || Some(browse_label.get()))
+        .disabled(busy)
+        .on_press(move || {
+            ctx_brw_cmd.dispatch(UiCommand::Group("browse", String::new()));
+        });
+
     let toolbar = view()
         .w_full()
         .flex_row()
         .items_center()
         .gap(rems(0.5))
+        .px(rems(0.75))
+        .py(rems(0.5))
+        .border_b_1()
+        .border_color(adaptive_color(Palette::divider))
+        .flex_shrink_0()
         .child(tab_bar)
         .child(
             view()
                 .flex_1()
                 .min_w(px(0.0))
-                .items_end()
-                .child(search_field(ctx, query, busy)),
-        )
-        .child(when(choosing_running, move || {
-            let label = computed({
-                let ctx = ctx_toolbar.clone();
-                move || SharedString::from(ctx.tr("groups.refresh"))
-            });
-            let ctx_ref_cmd = ctx_toolbar.clone();
-            Button::ghost()
-                .test_id("group-refresh")
-                .icon(IconName::RefreshCw)
-                .optional_accessibility_label(move || Some(label.get()))
-                .with_style(move |b| b.tooltip(reactive_tooltip(label)))
-                .disabled(busy)
-                .on_press(move || {
-                    ctx_ref_cmd.dispatch(UiCommand::Group("running", String::new()));
-                })
-        }))
-        .child(
-            Button::secondary()
-                .test_id("group-browse")
-                .icon(IconName::FolderOpen)
-                .label(browse_label)
-                .optional_accessibility_label(move || Some(browse_label.get()))
-                .disabled(busy)
-                .on_press(move || {
-                    ctx_brw_cmd.dispatch(UiCommand::Group("browse", String::new()));
-                }),
+                .flex_row()
+                .items_center()
+                .justify_end()
+                .gap(rems(0.375))
+                .child(search_field(ctx, query, busy))
+                .child(refresh_btn)
+                .child(browse_btn),
         );
 
     let ctx_count = ctx.clone();
-    let ctx_cancel = ctx.clone();
-    let cancel_label = SharedString::from(ctx.tr("common.cancel"));
-    let save_label = computed({
-        let ctx = ctx.clone();
-        move || {
-            SharedString::from(ctx.tr(if saving.get() {
-                "common.saving"
-            } else {
-                "groups.save"
-            }))
-        }
-    });
-    let ctx_save_cmd = ctx.clone();
-    let footer_row = view()
+    let ctx_saving = ctx.clone();
+    let status_strip = view()
         .w_full()
+        .h(rems(1.875))
+        .px(rems(0.75))
         .flex_row()
         .items_center()
-        .gap(rems(0.5))
+        .justify_between()
+        .border_t_1()
+        .border_color(adaptive_color(Palette::divider))
+        .bg(adaptive_color(Palette::segmented_track_bg))
         .flex_shrink_0()
         .child(
-            view().flex_1().min_w(px(0.0)).child(
-                when(has_form_error, move || {
-                    ActionAlert::error(move || {
-                        SharedString::from(ui.with(|u| u.groups.form_error.clone()))
-                    })
-                    .test_id("group-form-error")
-                })
-                .otherwise(move || {
-                    let ctx = ctx_count.clone();
-                    text(move || {
-                        SharedString::from(
-                            ctx.tr_count("groups.selection_count", selected_count.get()),
-                        )
-                    })
-                    .test_id("group-selection-count")
-                    .role(AccessibilityRole::Status)
-                    .accessibility_live_region(|| LiveRegion::Polite)
-                    .text_size(BODY_SMALL)
-                    .text_color(adaptive_color(|p| p.muted_foreground))
-                }),
-            ),
+            text(move || {
+                SharedString::from(
+                    ctx_count.tr_count("groups.selection_count", selected_count.get()),
+                )
+            })
+            .test_id("group-selection-count")
+            .role(AccessibilityRole::Status)
+            .accessibility_live_region(|| LiveRegion::Polite)
+            .text_size(DESCRIPTION_COMPACT)
+            .tabular_nums()
+            .text_color(adaptive_color(|p| p.muted_foreground)),
         )
-        .child(
-            Button::ghost()
-                .test_id("group-cancel")
-                .label(cancel_label.clone())
-                .accessibility_label(cancel_label)
-                .disabled(saving)
-                .on_press(move || ctx_cancel.dispatch(UiCommand::Group("cancel", String::new()))),
-        )
-        .child(
-            Button::primary()
-                .test_id("group-save")
-                .icon(IconName::Save)
-                .label(save_label)
-                .optional_accessibility_label(move || Some(save_label.get()))
-                .disabled(busy)
-                .on_press(move || {
-                    ctx_save_cmd.dispatch(UiCommand::Group("save", String::new()));
-                    if ctx_save_cmd.ui.with_untracked(|u| {
-                        u.groups.editor_open && u.groups.selected_name.trim().is_empty()
-                    }) {
-                        name_input_ref.focus();
-                    }
-                }),
-        );
+        .child(when(saving, move || {
+            let ctx_s = ctx_saving.clone();
+            text(move || SharedString::from(ctx_s.tr("common.saving")))
+                .text_size(DESCRIPTION_COMPACT)
+                .text_color(adaptive_color(|p| p.muted_foreground))
+        }));
 
-    view()
+    let picker_card = view()
         .flex_1()
         .w_full()
         .min_h(px(0.0))
-        .gap(rems(0.75))
-        .child(name_row)
+        .rounded(px(RADIUS_LG_PT))
+        .bg(adaptive_color(|p| p.group_box))
+        .border_1()
+        .border_color(adaptive_color(Palette::card_border))
+        .overflow_hidden()
         .child(toolbar)
         .child(
-            PageScroll::new()
-                .padding(px(0.0))
-                .gap(rems(0.25))
+            scroll()
+                .flex_1()
+                .w_full()
+                .min_h(px(0.0))
+                .fading_edge_length(|| FadingEdge::both(px(12.0)))
+                .scrollbar(taprelay_scrollbar_theme(false))
                 .test_id("group-editor")
                 .element_ref(&scroll_ref)
                 .child(app_list(ctx, query, choosing_running, busy)),
         )
-        .child(footer_row)
+        .child(status_strip);
+
+    view()
+        .flex_1()
+        .w_full()
+        .h_full()
+        .min_h(px(0.0))
+        .px(rems(1.5))
+        .py(rems(1.0))
+        .gap(rems(0.75))
+        .child(revert_listener)
+        .child(detail_header)
+        .child(when(has_error, move || {
+            ActionAlert::error(move || SharedString::from(ui.with(|u| u.groups.error.clone())))
+                .test_id("groups-error")
+        }))
+        .child(when(has_form_error, move || {
+            ActionAlert::error(move || SharedString::from(ui.with(|u| u.groups.form_error.clone())))
+                .test_id("group-form-error")
+        }))
+        .child(picker_card)
         .into_element()
 }
 
@@ -257,26 +421,28 @@ fn search_field(ctx: &UiContext, query: Signal<String>, busy: Memo<bool>) -> Vie
     let ctx_clear = ctx.clone();
     view()
         .relative()
-        .w_full()
-        .max_w(rems(14.0))
+        .flex_1()
+        .max_w(rems(13.0))
+        .min_w(rems(6.5))
         .justify_center()
         .child(
             text_field()
                 .test_id("group-search")
                 .element_ref(&field)
+                .h(rems(1.75))
                 .value(query)
                 .label(label.clone())
                 .placeholder(label)
                 .text_size(CONTROL_SMALL)
-                .pl(rems(2.0))
-                .pr(rems(1.875))
+                .pl(rems(1.875))
+                .pr(rems(1.75))
                 .disabled(busy)
                 .on_change(move |value: &str| query.set(value.to_owned())),
         )
         .child(
             view()
                 .absolute()
-                .left(rems(0.625))
+                .left(rems(0.5625))
                 .pointer_events(PointerEvents::None)
                 .child(
                     icon(IconName::Search)
@@ -288,7 +454,7 @@ fn search_field(ctx: &UiContext, query: Signal<String>, busy: Memo<bool>) -> Vie
             move || !query.with(String::is_empty),
             move || {
                 let label = ctx_clear.tr("groups.clear_search");
-                view().absolute().right(rems(0.25)).child(
+                view().absolute().right(rems(0.1875)).child(
                     Button::ghost()
                         .xsmall()
                         .icon(IconName::X)
@@ -386,7 +552,7 @@ fn app_list(
         move || results.with(Vec::is_empty),
         move || {
             let ctx = ctx_empty.clone();
-            empty_state().child(
+            empty_state().py(rems(2.0)).px(rems(1.0)).child(
                 text(move || {
                     let key = if !filter.with(String::is_empty) {
                         "groups.no_matches"
@@ -405,7 +571,7 @@ fn app_list(
     )
     .otherwise(move || {
         let ctx = ctx_rows.clone();
-        let rows = each(
+        each(
             results,
             |app: &PickerApp| app.id.clone(),
             move |entry, index| {
@@ -416,15 +582,10 @@ fn app_list(
                     .test_id(&format!("group-app-row-{id}"))
                     .w_full()
                     .border_t(move || px(if index.get() == 0 { 0.0 } else { 1.0 }))
-                    .border_color(adaptive_color(|p| p.border.opacity(0.45)))
+                    .border_color(adaptive_color(Palette::divider))
                     .child(app_row(&ctx, entry, id, checked, busy))
             },
-        );
-        Card::new()
-            .padding(px(0.0))
-            .gap(px(0.0))
-            .overflow_hidden()
-            .child(rows)
+        )
     })
     .into_element()
 }
@@ -479,17 +640,17 @@ fn app_row(
     });
 
     let icon_box = view()
-        .size(rems(1.375))
+        .size(rems(1.25))
         .flex_shrink_0()
         .items_center()
         .justify_center()
         .child(dynamic(move || match icon_src.get() {
             Some(src) => image(src)
-                .size(rems(1.375))
+                .size(rems(1.25))
                 .pointer_events(PointerEvents::None)
                 .into_element(),
             None => icon(IconName::AppWindow)
-                .size(rems(1.375))
+                .size(rems(1.25))
                 .color(adaptive_color(|p| p.muted_foreground))
                 .into_element(),
         }));
@@ -499,29 +660,22 @@ fn app_row(
     let details = view()
         .flex_1()
         .min_w(px(0.0))
-        .gap(rems(0.125))
+        .gap(px(1.0))
         .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap(rems(1.0))
-                .child(
-                    text(move || entry.with(|app| SharedString::from(app.name.clone())))
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .text_size(BODY_SMALL)
-                        .line_height(CONTROL_LINE_HEIGHT)
-                        .text_color(adaptive_color(|p| p.foreground))
-                        .truncate(),
-                )
-                .child(
-                    text(move || entry.with(|app| SharedString::from(app.detail.clone())))
-                        .max_w(relative(0.55))
-                        .text_size(DESCRIPTION_SMALL)
-                        .line_height(CONTROL_LINE_HEIGHT)
-                        .text_color(adaptive_color(|p| p.muted_foreground))
-                        .truncate(),
-                ),
+            text(move || entry.with(|app| SharedString::from(app.name.clone())))
+                .text_size(BODY_SMALL)
+                .font_weight(FontWeight::MEDIUM)
+                .line_height(CONTROL_LINE_HEIGHT)
+                .text_color(adaptive_color(|p| p.foreground))
+                .truncate(),
+        )
+        .child(
+            text(move || entry.with(|app| SharedString::from(app.detail.clone())))
+                .font_family("monospace")
+                .text_size(DESCRIPTION_COMPACT)
+                .line_height(CONTROL_LINE_HEIGHT)
+                .text_color(adaptive_color(|p| p.muted_foreground))
+                .truncate(),
         )
         .child(when(is_missing, move || {
             let ctx_m_txt = ctx_missing.clone();

@@ -169,12 +169,13 @@ fn manual_checks_work_when_auto_is_off_and_a_skipped_portable_release_can_be_req
 }
 
 #[test]
-fn group_draft_only_defers_update_dialog_while_its_editor_is_visible() {
+fn update_dialog_shows_immediately_on_groups_page_without_losing_selection() {
     let mut session = open_sized(900., 500.);
     session.settle();
     session.app.press("id:0-2").unwrap();
     session.settle();
     session.app.press("id:group-create").unwrap();
+    session.settle();
     session.handle.update(false, |controller, ui| {
         controller.offer_update_for_test(
             ui,
@@ -183,10 +184,6 @@ fn group_draft_only_defers_update_dialog_while_its_editor_is_visible() {
             false,
         );
     });
-    session.settle();
-    assert_eq!(session.app.screen().matches("id:release-dialog"), Ok(false));
-
-    session.app.press("id:nav-3").unwrap();
     session
         .app
         .wait_for("role:dialog >> id:update-later")
@@ -197,40 +194,29 @@ fn group_draft_only_defers_update_dialog_while_its_editor_is_visible() {
 }
 
 #[test]
-fn installed_update_resolves_a_background_group_before_starting_the_download() {
-    for choice in ["dialog-save", "dialog-discard"] {
-        let mut session = open_sized(900., 500.);
-        session.settle();
-        session.app.press("id:0-2").unwrap();
-        session.settle();
-        session.app.press("id:group-create").unwrap();
-        session.app.clear("id:group-name").unwrap();
-        session.app.type_text("id:group-name", "Editors").unwrap();
-        session.app.press("id:nav-3").unwrap();
-        let (_tx, rx) = std::sync::mpsc::channel();
-        session.handle.update(true, move |controller, ui| {
-            controller.enqueue_update_download_for_test(rx);
-            controller.offer_update_for_test(ui, Target::for_test("2.3.4", false), None, true);
-        });
-        session.app.run_for(Duration::ZERO).unwrap();
-        session
-            .app
-            .press("role:dialog >> id:update-accept")
-            .unwrap();
-        assert_eq!(session.app.screen().matches("id:dialog-save"), Ok(true));
-        assert_eq!(
-            session.handle.read(|_, ui| ui.update_status),
-            UpdateStatus::Available
-        );
-        session.app.press(&format!("id:{choice}")).unwrap();
-        session.wait_until(|_, ui| matches!(ui.update_status, UpdateStatus::Downloading(_)));
-        assert!(!session.handle.read(|_, ui| ui.groups.editor_open));
-        let saved = Config::load(&session.path().join("config.json")).unwrap();
-        assert_eq!(
-            saved.foreground_app_rules.groups.contains_key("group-1"),
-            choice == "dialog-save"
-        );
-    }
+fn installed_update_flushes_background_group_before_starting_the_download() {
+    let mut session = open_sized(900., 500.);
+    session.settle();
+    session.app.press("id:0-2").unwrap();
+    session.settle();
+    session.app.press("id:group-create").unwrap();
+    session.app.clear("id:group-name").unwrap();
+    session.app.type_text("id:group-name", "Editors").unwrap();
+    session.app.press("id:nav-3").unwrap();
+    let (_tx, rx) = std::sync::mpsc::channel();
+    session.handle.update(true, move |controller, ui| {
+        controller.enqueue_update_download_for_test(rx);
+        controller.offer_update_for_test(ui, Target::for_test("2.3.4", false), None, true);
+    });
+    session.app.run_for(Duration::ZERO).unwrap();
+    session
+        .app
+        .press("role:dialog >> id:update-accept")
+        .unwrap();
+    session.wait_until(|_, ui| matches!(ui.update_status, UpdateStatus::Downloading(_)));
+    assert_eq!(session.app.screen().matches("id:dialog-save"), Ok(false));
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert_eq!(saved.foreground_app_rules.groups["group-1"].name, "Editors");
 }
 
 #[test]

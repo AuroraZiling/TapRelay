@@ -132,7 +132,8 @@ pub fn render_environment(ctx: &UiContext) -> AnyElement {
         .child(
             view()
                 .w_full()
-                .pr(rems(0.75))
+                .px(rems(1.5))
+                .py(rems(1.25))
                 .gap(rems(1.375))
                 .child(heading)
                 .child(checks_panel)
@@ -155,6 +156,8 @@ pub fn render_environment(ctx: &UiContext) -> AnyElement {
         .flex_row()
         .items_center()
         .flex_wrap()
+        .px(rems(1.5))
+        .pb(rems(1.25))
         .gap(rems(0.75))
         .flex_shrink(0.0)
         .child(

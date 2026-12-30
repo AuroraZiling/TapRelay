@@ -72,6 +72,8 @@ fn render_step(ctx: &UiContext, step: WizardStep) -> View {
         .w_full()
         .flex_1()
         .min_h(px(0.0))
+        .px(rems(1.5))
+        .py(rems(1.25))
         .gap(rems(1.0))
         .child(progress);
     let mut content = view().w_full().flex_1().min_h(px(0.0));
@@ -82,7 +84,7 @@ fn render_step(ctx: &UiContext, step: WizardStep) -> View {
                 .gap(rems(0.5))
                 .flex_shrink_0()
                 .child(heading)
-                .child(super::render_receiver_description(ctx, None)),
+                .child(super::render_receiver_description(ctx)),
         );
     } else {
         content = content.gap(rems(0.375)).child(heading);
@@ -104,7 +106,7 @@ fn render_step(ctx: &UiContext, step: WizardStep) -> View {
         })
     });
     let body = match step {
-        WizardStep::Receiver => super::devices::render_devices(ctx),
+        WizardStep::Receiver => super::devices::render_devices_full_width(ctx),
         WizardStep::Shortcut => render_shortcut(ctx, row),
         WizardStep::Test => render_test(ctx, row),
     };

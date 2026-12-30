@@ -8,10 +8,12 @@ pub mod settings;
 pub mod wizard;
 
 use crate::presenter::action::Action;
+use nsh_base::{MenuEvent, MenuPresentation, menu, menu_item};
 use nsh_core::prelude::*;
 use taprelay_ui::{
-    ActionAlert, Button, IconName, ShimmerText, StatusTone, Tag, TooltipGroup, adaptive_color,
-    typography::DESCRIPTION,
+    ActionAlert, Button, IconName, Palette, RADIUS_LG_PT, RADIUS_SM_PT, ShimmerText, StatusTone,
+    Tag, TooltipGroup, adaptive_color,
+    typography::{CONTROL_LINE_HEIGHT, CONTROL_SMALL, DESCRIPTION, DESCRIPTION_COMPACT},
 };
 
 use super::context::{UiCommand, UiContext};
@@ -153,35 +155,49 @@ pub(crate) fn render_bluetooth_status(ctx: &UiContext) -> AnyElement {
     dynamic(move || {
         let is_available = available.get();
         untracked(move || {
-            let tag = if is_available {
-                Tag::primary().icon(IconName::Bluetooth)
+            if is_available {
+                view()
+                    .role(AccessibilityRole::Status)
+                    .label(label)
+                    .flex_row()
+                    .items_center()
+                    .flex_shrink_0()
+                    .px(rems(0.5))
+                    .py(rems(0.1875))
+                    .gap(rems(0.3125))
+                    .rounded_full()
+                    .bg(adaptive_color(Palette::scope_pill_bg))
+                    .child(
+                        taprelay_ui::icon(IconName::Bluetooth)
+                            .size(rems(0.75))
+                            .color(adaptive_color(|p| p.success)),
+                    )
+                    .child(
+                        text(label)
+                            .text_size(DESCRIPTION_COMPACT)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(adaptive_color(|p| p.muted_foreground))
+                            .truncate(),
+                    )
+                    .into_element()
             } else {
-                Tag::danger().icon(IconName::BluetoothOff)
-            };
-            tag.label(label).into_element()
+                Tag::danger()
+                    .icon(IconName::BluetoothOff)
+                    .label(label)
+                    .into_element()
+            }
         })
     })
     .into_element()
 }
 
-pub(crate) fn render_receiver_description(
-    ctx: &UiContext,
-    outer_test_id: Option<&'static str>,
-) -> AnyElement {
+pub(crate) fn render_receiver_description(ctx: &UiContext) -> AnyElement {
     let ui = ctx.ui;
     let has_devices = computed(move || {
         ui.with(|u| !u.paired_devices.is_empty() && !u.discovery_status.is_empty())
     });
     let ctx = ctx.clone();
-    when(has_devices, move || {
-        let status = render_discovery_status(&ctx);
-        if let Some(id) = outer_test_id {
-            view().test_id(id).child(status).into_element()
-        } else {
-            status
-        }
-    })
-    .into_element()
+    when(has_devices, move || render_discovery_status(&ctx)).into_element()
 }
 
 fn render_discovery_status(ctx: &UiContext) -> AnyElement {
@@ -232,30 +248,130 @@ pub(crate) fn render_receiver_actions(ctx: &UiContext) -> Vec<AnyElement> {
     let refresh = SharedString::from(ctx.tr("receiver.refresh"));
     let ctx_settings = ctx.clone();
     let settings = SharedString::from(ctx.tr("receiver.open.settings"));
+    let more = SharedString::from(ctx.tr("common.more_actions"));
+    let menu_open = signal(false);
+
+    let refresh_btn = Button::ghost()
+        .small()
+        .test_id("receiver-refresh")
+        .grouped_tooltip(tips, refresh.clone())
+        .accessibility_label(refresh)
+        .disabled(scanning)
+        .with_style(|b| b.size(rems(1.75)).px(px(0.0)).py(px(0.0)))
+        .child(dynamic(move || {
+            taprelay_ui::icon(IconName::RefreshCw)
+                .size(rems(1.0))
+                .color(adaptive_color(|p| p.foreground))
+                .spin(scanning.get() && !reduce_motion())
+        }))
+        .on_press(move || ctx_refresh.dispatch(UiCommand::App(Action::Refresh, String::new())));
+
+    let settings_btn = Button::secondary()
+        .small()
+        .test_id("receiver-settings")
+        .label(settings.clone())
+        .accessibility_label(settings)
+        .on_press(move || {
+            ctx_settings.dispatch(UiCommand::App(Action::BluetoothSettings, String::new()))
+        });
+
+    let more_trigger = Button::ghost()
+        .small()
+        .test_id("receiver-more")
+        .icon(IconName::Ellipsis)
+        .selected(menu_open)
+        .expanded(move || Some(menu_open.get()))
+        .has_popup(true)
+        .grouped_tooltip(tips, more.clone())
+        .accessibility_label(more);
+
+    let more_menu = menu()
+        .presentation(MenuPresentation::Popover)
+        .placement(Placement::Bottom)
+        .align(Align::End)
+        .offset(px(4.0))
+        .on_open_change(move |ev: &MenuEvent| {
+            if let MenuEvent::OpenChange(open, _) = ev {
+                menu_open.set(*open);
+            }
+        })
+        .popup_style(|s| {
+            let s = s
+                .min_w(rems(11.5))
+                .p(rems(0.25))
+                .rounded(px(RADIUS_LG_PT))
+                .bg(adaptive_color(|p| p.popover))
+                .border_1()
+                .border_color(adaptive_color(|p| p.border))
+                .shadow_lg();
+            if reduce_motion() {
+                s
+            } else {
+                s.transition_all().duration(150.0).ease_out()
+            }
+        })
+        .popup_starting_style(|s| {
+            if reduce_motion() {
+                s
+            } else {
+                s.opacity(0.0).scale(0.96).translate_y(px(-4.0))
+            }
+        })
+        .popup_ending_style(|s| {
+            if reduce_motion() {
+                s
+            } else {
+                s.opacity(0.0).scale(0.96).translate_y(px(-4.0))
+            }
+        })
+        .trigger(more_trigger)
+        .child(
+            menu_item()
+                .test_id("copy-connection-diagnostics")
+                .accessibility_label(diagnostics.clone())
+                .on_select(move || ctx_copy.dispatch(UiCommand::CopyDiagnostics))
+                .w_full()
+                .flex_row()
+                .items_center()
+                .gap(rems(0.5))
+                .px(rems(0.5))
+                .py(rems(0.375))
+                .rounded(px(RADIUS_SM_PT))
+                .select_none()
+                .hover(|s| s.bg(adaptive_color(|p| p.accent)))
+                .focus(|s| s.bg(adaptive_color(|p| p.accent)))
+                .active(|s| s.bg(adaptive_color(|p| p.secondary_active)))
+                .child(
+                    taprelay_ui::icon(IconName::ScrollText)
+                        .small()
+                        .color(adaptive_color(|p| p.muted_foreground)),
+                )
+                .child(
+                    text(diagnostics)
+                        .flex_1()
+                        .text_size(CONTROL_SMALL)
+                        .line_height(CONTROL_LINE_HEIGHT)
+                        .text_color(adaptive_color(|p| p.popover_foreground))
+                        .truncate(),
+                ),
+        );
 
     vec![
-        Button::ghost()
-            .test_id("copy-connection-diagnostics")
-            .icon(IconName::ScrollText)
-            .grouped_tooltip(tips, diagnostics.clone())
-            .accessibility_label(diagnostics)
-            .on_press(move || ctx_copy.dispatch(UiCommand::CopyDiagnostics))
-            .into_element(),
-        Button::ghost()
-            .test_id("receiver-refresh")
-            .icon(IconName::RefreshCw)
-            .grouped_tooltip(tips, refresh.clone())
-            .accessibility_label(refresh)
-            .disabled(scanning)
-            .on_press(move || ctx_refresh.dispatch(UiCommand::App(Action::Refresh, String::new())))
-            .into_element(),
-        Button::secondary()
-            .test_id("receiver-settings")
-            .label(settings.clone())
-            .accessibility_label(settings)
-            .on_press(move || {
-                ctx_settings.dispatch(UiCommand::App(Action::BluetoothSettings, String::new()))
-            })
+        view()
+            .flex_row()
+            .items_center()
+            .gap(rems(0.5))
+            .flex_shrink_0()
+            .child(settings_btn)
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(rems(0.25))
+                    .flex_shrink_0()
+                    .child(refresh_btn)
+                    .child(more_menu),
+            )
             .into_element(),
     ]
 }

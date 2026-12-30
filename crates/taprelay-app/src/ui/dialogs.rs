@@ -15,8 +15,6 @@ use super::{
 pub(crate) fn compute_active_dialog(ui: &Presentation, controller: &Controller) -> u8 {
     if ui.mapping.leave_open {
         1
-    } else if ui.groups.leave_open {
-        4
     } else if ui.groups.confirming_delete {
         2
     } else if ui.update_dialog_open
@@ -51,7 +49,6 @@ pub fn render_active_dialog(ctx: &UiContext) -> AnyElement {
             let ctx = ctx.clone();
             untracked(move || match which {
                 1 => leave::modal(&ctx, Editor::Mapping).into_element(),
-                4 => leave::modal(&ctx, Editor::Group).into_element(),
                 2 => pages::groups::group_delete_dialog_modal(&ctx).into_element(),
                 3 => pages::settings::updates::release_dialog_modal(&ctx).into_element(),
                 _ => view().hidden().into_element(),

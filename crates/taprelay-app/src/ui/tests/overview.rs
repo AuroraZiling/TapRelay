@@ -59,10 +59,19 @@ fn overview_exposes_the_action_scope_and_actual_passthrough_exit_shortcut() {
         .match_texts("id:overview-shortcuts")
         .unwrap()
         .join(" ");
-    for expected in ["F8", "Play", "Work"] {
+    for expected in ["F8", "Play", "Work", "This computer"] {
         assert!(keys.contains(expected), "{keys}");
     }
+    let work_pos = keys.find("Work").unwrap();
+    let local_pos = keys.find("This computer").unwrap();
+    assert!(work_pos < local_pos, "{keys}");
+    assert_eq!(session.app.screen().matches("id:choose-device"), Ok(true));
     session.handle.with(|ctx| ctx.set_auto_pump(false));
+    session
+        .handle
+        .update(false, |_, ui| ui.device_selected = true);
+    session.app.run_for(Duration::ZERO).unwrap();
+    assert_eq!(session.app.screen().matches("id:choose-device"), Ok(false));
     session.handle.update(false, |_, ui| ui.passthrough = true);
     session.app.run_for(Duration::ZERO).unwrap();
     let exit = session
@@ -306,4 +315,72 @@ fn homepage_ripple_tracks_inputs_and_clears_when_page_is_hidden() {
     });
     session.app.run_for(Duration::ZERO).unwrap();
     assert_eq!(ripple_starts.load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn overview_shortcut_rows_navigate_to_builtin_bindings_or_custom_mappings() {
+    use taprelay_core::{
+        function::{FunctionId, ModifierSet, PrimaryInput, Shortcut},
+        mapping::{CustomMapping, MappingOutput},
+    };
+
+    let mut config = crate::config::Config::default();
+    config.options.language = crate::config::Language::from_name("en").unwrap();
+    config.wizard.dismissed = true;
+    let play_pause = config
+        .functions
+        .get_mut(&FunctionId::MediaPlayPause)
+        .unwrap();
+    play_pause.enabled = true;
+    play_pause.shortcuts = vec![Shortcut::keyboard(ModifierSet::empty(), 0x77)];
+    config.custom_mappings.push(CustomMapping {
+        id: 1,
+        name: "Speed".to_owned(),
+        enabled: true,
+        shortcuts: vec![Shortcut::new(
+            ModifierSet::empty(),
+            PrimaryInput::Keyboard { key: 0x70 },
+        )],
+        output: MappingOutput::Keyboard {
+            usage: 0x04,
+            modifiers: 0,
+        },
+        groups: Default::default(),
+    });
+
+    let mut session = super::support::open_with_config(900., 500., config, None);
+    session.settle();
+
+    let (builtin_selector, custom_selector) = session.handle.read(|_, ui| {
+        let builtin = ui
+            .bindings
+            .iter()
+            .find(|r| !r.id.starts_with("mapping-"))
+            .expect("built-in overview row must exist");
+        let custom = ui
+            .bindings
+            .iter()
+            .find(|r| r.id.starts_with("mapping-"))
+            .expect("custom mapping overview row must exist");
+        (
+            format!("id:summary-{}-{}", builtin.function_name, builtin.text),
+            format!("id:summary-{}-{}", custom.function_name, custom.text),
+        )
+    });
+
+    session.app.press(&builtin_selector).unwrap();
+    session.settle();
+    assert_eq!(
+        session.handle.read(|_, ui| (ui.page, ui.mapping.open)),
+        (1, false)
+    );
+
+    session.app.press("id:0-0").unwrap();
+    session.settle();
+    session.app.press(&custom_selector).unwrap();
+    session.settle();
+    assert_eq!(
+        session.handle.read(|_, ui| (ui.page, ui.mapping.open)),
+        (1, true)
+    );
 }

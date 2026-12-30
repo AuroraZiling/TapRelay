@@ -375,7 +375,10 @@ impl Controller {
         launch: impl FnOnce() -> Result<()> + Send + 'static,
     ) -> Result<()> {
         anyhow::ensure!(
-            self.exit.is_none() && self.mapping_draft.is_none() && self.group_draft.is_none(),
+            self.exit.is_none()
+                && self.mapping_draft.is_none()
+                && self.pending_group_rules.is_none()
+                && self.queued_group_rules.is_none(),
             HandoffError::Busy
         );
         anyhow::ensure!(

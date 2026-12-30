@@ -457,6 +457,14 @@ impl RuntimeHandle {
             )
         })
     }
+    pub fn non_rule_edits_blocked(&self) -> bool {
+        self.pending.values().any(|pending| {
+            !matches!(
+                pending.kind,
+                Kind::Poll | Kind::ToggleFunction(_) | Kind::SaveScope(_) | Kind::SaveRules
+            )
+        })
+    }
     pub fn toggling_function(&self, id: FunctionId) -> bool {
         self.pending
             .values()

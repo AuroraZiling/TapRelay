@@ -5,10 +5,10 @@ use crate::{
     presenter::action::Action,
 };
 use nsh_base::{SelectItem, SwitchElement};
-use nsh_core::{LineHeight, prelude::*};
+use nsh_core::{FadingEdge, LineHeight, prelude::*};
 use taprelay_ui::{
-    Button, IconName, PageScroll, RADIUS_XL_PT, SegmentOption, SegmentedControl, Tag, TagTone,
-    TooltipGroup, adaptive_color, app_icon, icon, preference_card, preference_group,
+    Button, IconName, PageScroll, Palette, RADIUS_XL_PT, SegmentOption, SegmentedControl, Tag,
+    TagTone, TooltipGroup, adaptive_color, app_icon, icon, preference_card, preference_group,
     preference_select, preference_switch, reactive_tooltip,
     typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_COMPACT, DESCRIPTION_SMALL, TITLE_SMALL},
 };
@@ -18,18 +18,30 @@ use crate::ui::context::{UiCommand, UiContext};
 pub fn render_settings(ctx: &UiContext) -> AnyElement {
     let inner = view()
         .w_full()
-        .pr(rems(0.75))
-        .gap(rems(1.25))
-        .child(render_appearance_section(ctx))
-        .child(render_startup_section(ctx))
-        .child(render_passthrough_section(ctx))
-        .child(render_permissions_section(ctx))
-        .child(render_notifications_section(ctx))
-        .child(render_about_section(ctx));
+        .items_center()
+        .px(rems(1.5))
+        .pt(rems(1.5))
+        .pb(rems(2.5))
+        .child(
+            view()
+                .w_full()
+                .max_w(rems(42.5))
+                .gap(rems(1.5))
+                .child(render_appearance_section(ctx))
+                .child(render_startup_section(ctx))
+                .child(render_passthrough_section(ctx))
+                .child(render_permissions_section(ctx))
+                .child(render_notifications_section(ctx))
+                .child(render_about_section(ctx)),
+        );
 
     PageScroll::new()
         .padding(px(0.0))
         .gap(px(0.0))
+        .fading_edge(FadingEdge {
+            start: px(0.0),
+            end: px(12.0),
+        })
         .test_id("settings")
         .child(inner)
         .into_element()
@@ -57,7 +69,6 @@ fn render_appearance_section(ctx: &UiContext) -> AnyElement {
                 .test_id("theme-2"),
         ];
         SegmentedControl::new(theme_selected, options)
-            .icons_only()
             .test_id("theme-options")
             .accessibility_label(move || SharedString::from(ctx_a11y.tr("settings.theme")))
             .on_change(move |choice: &i32| {
@@ -661,7 +672,7 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
         .test_id("about-links")
         .flex_row()
         .items_center()
-        .gap(rems(0.5))
+        .gap(rems(0.25))
         .flex_shrink_0()
         .children(
             [
@@ -700,6 +711,7 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
                 let ctx_tip = ctx.clone();
                 let ctx_cmd = ctx.clone();
                 Button::ghost()
+                    .small()
                     .test_id(id)
                     .role(AccessibilityRole::Link)
                     .icon(icon_name)
@@ -716,7 +728,7 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
 
     let about_header = view()
         .w_full()
-        .px(rems(0.875))
+        .px(rems(1.0))
         .py(rems(1.0))
         .flex_row()
         .items_center()
@@ -770,11 +782,8 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
 
     let updates_band = view()
         .w_full()
-        .px(rems(0.875))
-        .py(rems(1.0))
-        .gap(rems(0.75))
         .border_t_1()
-        .border_color(adaptive_color(|p| p.preference_border()))
+        .border_color(adaptive_color(Palette::divider))
         .child(updates::render_update_settings(ctx));
 
     let ctx_app_lbl = ctx.clone();
@@ -786,10 +795,10 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
 
     let storage_band = view()
         .w_full()
-        .px(rems(0.875))
+        .px(rems(1.0))
         .py(rems(1.0))
         .border_t_1()
-        .border_color(adaptive_color(|p| p.preference_border()))
+        .border_color(adaptive_color(Palette::divider))
         .child(
             view()
                 .w_full()
@@ -880,7 +889,7 @@ fn render_about_section(ctx: &UiContext) -> AnyElement {
 
     let star_banner = view()
         .w_full()
-        .px(rems(0.875))
+        .px(rems(1.0))
         .py(rems(0.75))
         .border_t_1()
         .border_color(adaptive_color(|p| p.star_banner_border))

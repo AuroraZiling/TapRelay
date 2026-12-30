@@ -4,7 +4,7 @@ use crate::presenter::presentation::MappingRow;
 use taprelay_ui::{
     ActionAlert, Button, Card, IconName, PageScroll, TooltipGroup, adaptive_color, empty_state,
     icon, keycaps,
-    nsh_core::prelude::*,
+    nsh_core::{FadingEdge, prelude::*},
     reactive_tooltip,
     typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_SMALL},
 };
@@ -13,6 +13,9 @@ use crate::ui::{
     context::{UiCommand, UiContext},
     pages::bindings::styled_switch,
 };
+
+const INPUT_KEYS_MAX_WIDTH_REMS: f32 = 11.0;
+const ACTIONS_COL_WIDTH_REMS: f32 = 4.5;
 
 pub fn render_mappings(ctx: &UiContext) -> AnyElement {
     let ui = ctx.ui;
@@ -47,15 +50,17 @@ fn render_mappings_list(ctx: &UiContext) -> AnyElement {
         .flex_1()
         .w_full()
         .min_h(px(0.0))
-        .gap(rems(1.5))
+        .gap(rems(1.0))
         .child(when(has_error, move || {
-            ActionAlert::error(move || SharedString::from(mapping_error.get()))
-                .test_id("mappings-error")
+            view().w_full().px(rems(1.5)).pt(rems(1.25)).child(
+                ActionAlert::error(move || SharedString::from(mapping_error.get()))
+                    .test_id("mappings-error"),
+            )
         }))
         .child(
             when(is_empty, move || {
                 let ctx_inner = ctx_empty.clone();
-                empty_state().child(
+                empty_state().px(rems(1.5)).py(rems(1.25)).child(
                     text(move || SharedString::from(ctx_inner.tr("mappings.empty")))
                         .test_id("mappings-empty")
                         .text_size(DESCRIPTION)
@@ -79,8 +84,8 @@ fn render_mappings_table(ctx: &UiContext, rows_memo: Memo<Vec<MappingRow>>) -> A
         .flex_row()
         .items_center()
         .h(rems(1.75))
-        .px(rems(0.75))
-        .gap(rems(0.75))
+        .px(rems(1.0))
+        .gap(rems(1.0))
         .child(
             caption(move || SharedString::from(ctx_h1.tr("common.enabled")))
                 .w(rems(2.25))
@@ -92,25 +97,39 @@ fn render_mappings_table(ctx: &UiContext, rows_memo: Memo<Vec<MappingRow>>) -> A
                 .flex_shrink_0(),
         )
         .child(
-            caption(move || SharedString::from(ctx_h3.tr("mappings.input")))
+            view()
                 .flex_1()
-                .min_w(px(0.0)),
-        )
-        .child(view().w(rems(1.0)).flex_shrink_0())
-        .child(
-            caption(move || SharedString::from(ctx_h4.tr("mappings.output")))
-                .flex_1()
-                .min_w(px(0.0)),
+                .min_w(px(0.0))
+                .flex_row()
+                .items_center()
+                .gap(rems(0.75))
+                .child(
+                    caption(move || SharedString::from(ctx_h3.tr("mappings.input")))
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .max_w(rems(INPUT_KEYS_MAX_WIDTH_REMS)),
+                )
+                .child(view().w(rems(1.0)).flex_shrink_0())
+                .child(
+                    caption(move || SharedString::from(ctx_h4.tr("mappings.output")))
+                        .flex_1()
+                        .min_w(px(0.0)),
+                ),
         )
         .child(
             caption(move || SharedString::from(ctx_h5.tr("common.actions")))
-                .w(rems(5.0))
+                .w(rems(ACTIONS_COL_WIDTH_REMS))
                 .flex_shrink_0(),
         );
 
     let ctx_rows = ctx.clone();
-    let list_body = view().w_full().gap(rems(0.25)).child(header).child(
-        Card::new().padding(px(0.0)).gap(px(0.0)).child(each(
+    let list_body = view()
+        .w_full()
+        .px(rems(1.5))
+        .py(rems(1.25))
+        .gap(rems(0.5))
+        .child(header)
+        .child(Card::new().padding(px(0.0)).gap(px(0.0)).child(each(
             rows_memo,
             |row: &MappingRow| row.id.clone(),
             move |row, index| {
@@ -122,12 +141,15 @@ fn render_mappings_table(ctx: &UiContext, rows_memo: Memo<Vec<MappingRow>>) -> A
                     )
                     .child(render_mapping_row(&ctx_rows, row))
             },
-        )),
-    );
+        )));
 
     PageScroll::new()
         .padding(px(0.0))
         .gap(rems(0.5))
+        .fading_edge(FadingEdge {
+            start: px(0.0),
+            end: px(12.0),
+        })
         .test_id("mappings")
         .child(list_body)
         .into_element()
@@ -214,7 +236,7 @@ fn render_mapping_row(ctx: &UiContext, row_sig: ReadSignal<MappingRow>) -> AnyEl
     let edit_focus_id = edit_id.clone();
     let id_for_edit = row_id.clone();
     let ctx_edit = ctx.clone();
-    let edit_btn = Button::secondary()
+    let edit_btn = Button::ghost()
         .element_ref(&edit_ref)
         .test_id(edit_id)
         .icon(IconName::Pencil)
@@ -250,8 +272,8 @@ fn render_mapping_row(ctx: &UiContext, row_sig: ReadSignal<MappingRow>) -> AnyEl
     let actions_col = view()
         .flex_row()
         .items_center()
-        .w(rems(5.0))
-        .gap(rems(0.5))
+        .w(rems(ACTIONS_COL_WIDTH_REMS))
+        .gap(rems(0.25))
         .flex_shrink_0()
         .child(edit_btn)
         .child(delete_btn);
@@ -262,10 +284,10 @@ fn render_mapping_row(ctx: &UiContext, row_sig: ReadSignal<MappingRow>) -> AnyEl
         .flex_row()
         .items_center()
         .min_w(px(0.0))
-        .min_h(rems(3.5))
-        .px(rems(0.75))
-        .py(rems(0.5))
-        .gap(rems(0.75))
+        .min_h(rems(3.75))
+        .px(rems(1.0))
+        .py(rems(0.625))
+        .gap(rems(1.0))
         .child(toggle_switch)
         .child(name_col)
         .child(summary_col)
@@ -286,7 +308,13 @@ fn key_flow(inputs: impl IntoElement, output: impl IntoElement) -> View {
         .flex_row()
         .items_center()
         .gap(rems(0.75))
-        .child(view().flex_1().min_w(px(0.0)).child(inputs))
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .max_w(rems(INPUT_KEYS_MAX_WIDTH_REMS))
+                .child(inputs),
+        )
         .child(
             icon(IconName::ArrowRight)
                 .size(rems(1.0))

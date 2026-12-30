@@ -746,7 +746,7 @@ fn mapping_input_and_output_cancel_rects_follow_scroll_while_left_click_output_s
     session.app.press("id:mapping-create").unwrap();
     session
         .app
-        .set_viewport(Size::new(px(900.0), px(355.0)))
+        .set_viewport(Size::new(px(900.0), px(295.0)))
         .unwrap();
     session
         .app

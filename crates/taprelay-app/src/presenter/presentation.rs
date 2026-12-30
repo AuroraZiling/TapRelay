@@ -23,16 +23,11 @@ pub struct BindingCaptureState {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct GestureAction {
-    pub gesture: String,
-    pub action: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FunctionBindingRow {
     pub id: String,
     pub label: String,
-    pub gestures: Vec<GestureAction>,
+    pub action: String,
+    pub hold: String,
     pub enabled: bool,
     pub pending: bool,
     pub shortcuts: Vec<ShortcutItem>,
@@ -47,6 +42,7 @@ pub struct ForegroundAppGroupRow {
     pub count: i32,
     pub count_label: String,
     pub bindings: String,
+    pub binding_items: Vec<String>,
     pub foreground_apps: Vec<ForegroundAppRow>,
 }
 
@@ -135,8 +131,8 @@ pub struct Groups {
     pub error: String,
     pub form_error: String,
     pub deletion_warning: String,
+    pub delete_target_id: String,
     pub confirming_delete: bool,
-    pub leave_open: bool,
     pub choosing_running: bool,
     pub focus_request: i32,
 }

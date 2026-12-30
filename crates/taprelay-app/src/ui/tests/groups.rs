@@ -170,6 +170,8 @@ fn group_deletion_distinguishes_global_shortcuts_from_those_keeping_a_scope() {
     session.settle();
     session.app.press("id:0-2").unwrap();
     session.settle();
+    session.app.press("id:group-edit-Office").unwrap();
+    session.settle();
     session.app.press("id:group-delete-Office").unwrap();
     let all = session.handle.with(|ctx| ctx.tr("common.all_apps"));
     let changes = session
@@ -210,7 +212,7 @@ fn deleting_an_unused_group_keeps_it_on_save_failure_and_allows_retry() {
     session.app.press("id:group-create").unwrap();
     session.app.clear("id:group-name").unwrap();
     session.app.type_text("id:group-name", "Unused").unwrap();
-    session.app.press("id:group-save").unwrap();
+    session.app.submit("id:group-name").unwrap();
     session.settle();
 
     let id = session.handle.read(|_, ui| ui.groups.groups[0].id.clone());
@@ -333,7 +335,6 @@ fn browsing_an_executable_is_async_and_handles_cancel_invalid_and_selected_paths
     assert!(err_empty);
     assert_eq!(session.app.screen().file_requests().len(), 3);
 
-    session.app.press("id:group-save").unwrap();
     session.settle();
 
     let saved = Config::load(&session.path().join("config.json")).unwrap();
@@ -350,14 +351,11 @@ fn a_late_file_picker_result_does_not_change_another_group_editor() {
     session.settle();
     session.app.press("id:group-create").unwrap();
 
-    // Queue `browse`, `cancel`, and a fresh `create` on the engine thread before `Headless` drains
-    // the resulting `FileRequest` batch so the picker answer resolves against the new editor session.
+    // Queue `browse` and a fresh `create` on the engine thread before `Headless` drains
+    // the resulting `FileRequest` batch so the picker answer resolves against the new group.
     session
         .handle
         .dispatch(UiCommand::Group("browse", String::new()));
-    session
-        .handle
-        .dispatch(UiCommand::Group("cancel", String::new()));
     session
         .handle
         .dispatch(UiCommand::Group("create", String::new()));
@@ -372,7 +370,7 @@ fn a_late_file_picker_result_does_not_change_another_group_editor() {
 }
 
 #[test]
-fn invalid_group_name_stays_in_editor_and_save_persists() {
+fn invalid_group_name_stays_in_editor_escape_reverts_and_submit_persists() {
     let mut session = open();
     session.settle();
     session.app.press("id:0-2").unwrap();
@@ -381,19 +379,13 @@ fn invalid_group_name_stays_in_editor_and_save_persists() {
     session.app.clear("id:group-name").unwrap();
     session.app.type_text("id:group-name", "Games").unwrap();
 
-    session.app.clear_commands();
-    session.app.press("id:group-save").unwrap();
+    session.app.submit("id:group-name").unwrap();
     session.settle();
 
-    assert_eq!(
-        last_focused_command(&session),
-        node_id_by_test_id(&session, "group-create")
-    );
     let id = session.handle.read(|_, ui| ui.groups.groups[0].id.clone());
-    let edit_test_id = format!("group-edit-{id}");
-    let edit_selector = format!("id:{edit_test_id}");
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert_eq!(saved.foreground_app_rules.groups[&id].name, "Games");
 
-    session.app.press(&edit_selector).unwrap();
     session.app.clear("id:group-name").unwrap();
     session.app.clear_commands();
     session.app.submit("id:group-name").unwrap();
@@ -409,38 +401,21 @@ fn invalid_group_name_stays_in_editor_and_save_persists() {
         node_id_by_test_id(&session, "group-name")
     );
 
+    session.app.press_key("escape").unwrap();
+    session.settle();
+    assert_eq!(
+        session.app.screen().input_text("id:group-name"),
+        Ok(Some("Games"))
+    );
+    assert!(session.handle.read(|_, ui| ui.groups.form_error.is_empty()));
+
+    session.app.clear("id:group-name").unwrap();
     session.app.type_text("id:group-name", "Work").unwrap();
-    session.app.clear_commands();
-    session.app.press("id:group-save").unwrap();
+    session.app.submit("id:group-name").unwrap();
     session.settle();
 
     let saved = Config::load(&session.path().join("config.json")).unwrap();
     assert_eq!(saved.foreground_app_rules.groups[&id].name, "Work");
-    assert_eq!(
-        last_focused_command(&session),
-        node_id_by_test_id(&session, &edit_test_id)
-    );
-
-    session.app.press_key("enter").unwrap();
-    assert!(session.handle.read(|_, ui| ui.groups.editor_open));
-
-    session.app.clear_commands();
-    session.app.press_key("escape").unwrap();
-    session.settle();
-    assert!(!session.handle.read(|_, ui| ui.groups.editor_open));
-    assert_eq!(
-        last_focused_command(&session),
-        node_id_by_test_id(&session, &edit_test_id)
-    );
-
-    session.app.press("id:group-create").unwrap();
-    session.app.clear_commands();
-    session.app.press("id:group-cancel").unwrap();
-    session.settle();
-    assert_eq!(
-        last_focused_command(&session),
-        node_id_by_test_id(&session, "group-create")
-    );
 }
 
 const PICKER_APPS: [&str; 2] = if cfg!(target_os = "macos") {
@@ -517,7 +492,7 @@ fn creates_selects_removes_and_deletes_an_application_group_through_controls() {
     assert_eq!(app_checked(&session, &editor_row), Checked::False);
     session.app.press(&editor_row).unwrap();
     session.app.press(&browser_row).unwrap();
-    session.app.press("id:group-save").unwrap();
+    session.app.submit("id:group-name").unwrap();
     session.settle();
 
     let saved = Config::load(&session.path().join("config.json")).unwrap();
@@ -537,7 +512,46 @@ fn creates_selects_removes_and_deletes_an_application_group_through_controls() {
 }
 
 #[test]
-fn group_search_filters_by_name_and_filename_and_breadcrumb_discards_edits() {
+fn rapid_group_app_toggles_coalesce_without_busy_errors_and_persist_all() {
+    let apps = if cfg!(target_os = "macos") {
+        [
+            "mac-path:/Applications/One",
+            "mac-path:/Applications/Two",
+            "mac-path:/Applications/Three",
+        ]
+    } else {
+        [r"C:\Apps\One.exe", r"C:\Apps\Two.exe", r"C:\Apps\Three.exe"]
+    };
+    let mut session = open_with_config(900.0, 500.0, Config::default(), None);
+    session.settle();
+    session.handle.update(false, move |controller, _| {
+        let Shell::Headless { running_apps, .. } = &mut controller.desktop else {
+            unreachable!()
+        };
+        running_apps.extend(apps.map(str::to_owned));
+    });
+    session.app.press("id:0-2").unwrap();
+    session.settle();
+    session.app.press("id:group-create").unwrap();
+    session.app.run_for(Duration::ZERO).unwrap();
+
+    for app in apps {
+        session.app.press(&format!("id:group-app-{app}")).unwrap();
+    }
+    let (error, form_error) = session
+        .handle
+        .read(|_, ui| (ui.groups.error.clone(), ui.groups.form_error.clone()));
+    assert!(error.is_empty(), "unexpected error: {error}");
+    assert!(form_error.is_empty(), "unexpected form error: {form_error}");
+    session.settle();
+
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    let group = saved.foreground_app_rules.groups.values().next().unwrap();
+    assert_eq!(group.foreground_apps, apps);
+}
+
+#[test]
+fn group_search_filters_by_name_and_filename_and_switching_groups_flushes_or_reverts_name() {
     let [editor, browser] = PICKER_APPS;
     let mut config = Config::default();
     config.foreground_app_rules.groups.insert(
@@ -545,6 +559,13 @@ fn group_search_filters_by_name_and_filename_and_breadcrumb_discards_edits() {
         ForegroundAppGroup {
             name: "Work".into(),
             foreground_apps: vec![editor.into()],
+        },
+    );
+    config.foreground_app_rules.groups.insert(
+        "play".into(),
+        ForegroundAppGroup {
+            name: "Play".into(),
+            foreground_apps: Vec::new(),
         },
     );
     let mut session = open_groups_with_running_apps(config, PICKER_APPS);
@@ -587,11 +608,23 @@ fn group_search_filters_by_name_and_filename_and_breadcrumb_discards_edits() {
     session.settle();
     assert_eq!(app_checked(&session, &browser_row), Checked::True);
 
-    session.app.press("id:group-breadcrumb").unwrap();
+    session.app.clear("id:group-name").unwrap();
+    session.app.press("id:group-edit-play").unwrap();
     session.settle();
+    assert_eq!(
+        session.app.screen().input_text("id:group-name"),
+        Ok(Some("Play"))
+    );
+    session.app.clear("id:group-name").unwrap();
+    session.app.type_text("id:group-name", "Games").unwrap();
     session.app.press("id:group-edit-work").unwrap();
-    assert_eq!(app_checked(&session, &editor_row), Checked::True);
-    assert!(!session.app.screen().matches(&browser_row).unwrap());
+    session.settle();
+    assert_eq!(
+        session.app.screen().input_text("id:group-name"),
+        Ok(Some("Work"))
+    );
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert_eq!(saved.foreground_app_rules.groups["play"].name, "Games");
 }
 
 #[test]

@@ -6,17 +6,34 @@ use crate::{
     updates::NoteKind,
 };
 use nsh_base::progress;
-use nsh_core::prelude::*;
+use nsh_core::{LineHeight, prelude::*};
 use taprelay_ui::{
-    ActionAlert, Button, ModalCard, adaptive_color, taprelay_scrollbar_theme,
-    typography::{BODY_SMALL, DESCRIPTION},
+    ActionAlert, Button, ModalCard, Palette, adaptive_color, taprelay_scrollbar_theme,
+    typography::{BODY_SMALL, DESCRIPTION, DESCRIPTION_SMALL},
 };
 
 use super::{setting_row, setting_toggle_row};
 use crate::ui::context::{UiCommand, UiContext};
 
+fn update_setting_row(row: AnyElement) -> AnyElement {
+    view()
+        .w_full()
+        .min_h(rems(2.75))
+        .px(rems(1.0))
+        .py(rems(0.625))
+        .justify_center()
+        .transition_colors()
+        .duration(120.0)
+        .hover(|s| s.bg(adaptive_color(Palette::row_hover_bg)))
+        .child(row)
+        .into_element()
+}
+
 pub(super) fn render_update_settings(ctx: &UiContext) -> AnyElement {
     let ui = ctx.ui;
+    let status = computed(move || ui.with(|u| u.update_status));
+    let has_status = computed(move || status.get() != UpdateStatus::Idle);
+    let is_available = computed(move || status.get() == UpdateStatus::Available);
     let status_text = computed({
         let ctx = ctx.clone();
         move || SharedString::from(update_status_text(&ctx))
@@ -31,35 +48,85 @@ pub(super) fn render_update_settings(ctx: &UiContext) -> AnyElement {
     let auto_check_disabled =
         computed(move || ui.with(|u| u.update_status == UpdateStatus::Unsupported));
 
+    let ctx_title = ctx.clone();
+    let status_block = view()
+        .gap(rems(0.125))
+        .child(
+            text(move || SharedString::from(ctx_title.tr("updates.title")))
+                .text_size(BODY_SMALL)
+                .line_height(LineHeight::Multiple(1.35))
+                .text_color(adaptive_color(|p| p.foreground)),
+        )
+        .child(when(has_status, move || {
+            view()
+                .flex_row()
+                .items_center()
+                .gap(rems(0.375))
+                .child(when(is_available, || {
+                    view()
+                        .size(rems(0.375))
+                        .rounded_full()
+                        .flex_shrink_0()
+                        .bg(adaptive_color(|p| p.primary))
+                }))
+                .child(
+                    text(move || status_text.get())
+                        .test_id("update-status")
+                        .role(AccessibilityRole::Status)
+                        .label(move || status_text.get())
+                        .text_size(DESCRIPTION_SMALL)
+                        .line_height(LineHeight::Multiple(1.35))
+                        .text_color(move || match status.get() {
+                            UpdateStatus::Available => adaptive_color(|p| p.primary),
+                            UpdateStatus::CheckFailed
+                            | UpdateStatus::DownloadFailed
+                            | UpdateStatus::ApplyFailed => adaptive_color(|p| p.danger),
+                            _ => adaptive_color(|p| p.muted_foreground),
+                        }),
+                )
+        }));
+
     let ctx_check_lbl = ctx.clone();
     let ctx_check_a11y = ctx.clone();
     let ctx_check_cmd = ctx.clone();
+    let check_button = dynamic(move || {
+        let ctx_lbl = ctx_check_lbl.clone();
+        let ctx_a11y = ctx_check_a11y.clone();
+        let ctx_cmd = ctx_check_cmd.clone();
+        let button = if is_available.get() {
+            Button::soft_primary()
+        } else {
+            Button::secondary()
+        };
+        button
+            .small()
+            .test_id("check-updates")
+            .label(move || SharedString::from(ctx_lbl.tr("updates.check")))
+            .optional_accessibility_label(move || {
+                Some(SharedString::from(ctx_a11y.tr("updates.check")))
+            })
+            .disabled(check_disabled)
+            .on_press(move || {
+                ctx_cmd.dispatch(UiCommand::App(Action::CheckUpdates, String::new()));
+            })
+    });
 
     view()
         .w_full()
-        .gap(rems(0.75))
-        .child(setting_row(
+        .child(update_setting_row(setting_row(
             "about-updates",
-            view().child(
-                text(move || status_text.get())
-                    .test_id("update-status")
-                    .role(AccessibilityRole::Status)
-                    .label(move || status_text.get())
-                    .text_size(BODY_SMALL)
-                    .text_color(adaptive_color(|p| p.foreground)),
+            status_block,
+            view().flex_shrink_0().child(check_button),
+        )))
+        .child(
+            view().w_full().px(rems(1.0)).child(
+                view()
+                    .w_full()
+                    .h(px(1.0))
+                    .bg(adaptive_color(Palette::divider)),
             ),
-            Button::secondary()
-                .test_id("check-updates")
-                .label(move || SharedString::from(ctx_check_lbl.tr("updates.check")))
-                .optional_accessibility_label(move || {
-                    Some(SharedString::from(ctx_check_a11y.tr("updates.check")))
-                })
-                .disabled(check_disabled)
-                .on_press(move || {
-                    ctx_check_cmd.dispatch(UiCommand::App(Action::CheckUpdates, String::new()));
-                }),
-        ))
-        .child(setting_toggle_row(
+        )
+        .child(update_setting_row(setting_toggle_row(
             ctx,
             "auto-check-updates",
             "updates.auto_check",
@@ -67,7 +134,7 @@ pub(super) fn render_update_settings(ctx: &UiContext) -> AnyElement {
             move || ui.with(|u| u.auto_check_updates),
             auto_check_disabled,
             Action::SetAutoCheckUpdates,
-        ))
+        )))
         .into_element()
 }
 

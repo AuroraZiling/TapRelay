@@ -7,7 +7,7 @@ use taprelay_ui::{
     RADIUS_SM_PT, SearchableOption, SearchableSelect, adaptive_color, chevron_down,
     current_palette, icon, keycaps,
     nsh_base::{MenuPresentation, checkbox, input, menu, menu_item},
-    nsh_core::prelude::*,
+    nsh_core::{FadingEdge, prelude::*},
     typography::{BODY_SMALL, CONTROL, CONTROL_LINE_HEIGHT, CONTROL_SMALL},
 };
 
@@ -130,6 +130,8 @@ pub fn render_mapping_editor(ctx: &UiContext) -> AnyElement {
         .flex_row()
         .justify_end()
         .items_center()
+        .px(rems(1.5))
+        .pb(rems(1.25))
         .gap(rems(0.75))
         .flex_shrink_0()
         .child(feedback)
@@ -143,12 +145,23 @@ pub fn render_mapping_editor(ctx: &UiContext) -> AnyElement {
         .gap(rems(1.0))
         .child(
             PageScroll::new()
-                .padding(rems(0.125))
-                .gap(rems(1.0))
+                .padding(px(0.0))
+                .gap(px(0.0))
+                .fading_edge(FadingEdge {
+                    start: px(0.0),
+                    end: px(12.0),
+                })
                 .element_ref(&scroll_ref)
                 .test_id("mapping-editor")
-                .child(when(has_preview, move || render_preview(&preview_ctx)))
-                .child(columns),
+                .child(
+                    view()
+                        .w_full()
+                        .px(rems(1.5))
+                        .py(rems(1.25))
+                        .gap(rems(1.0))
+                        .child(when(has_preview, move || render_preview(&preview_ctx)))
+                        .child(columns),
+                ),
         )
         .child(footer)
         .into_element()

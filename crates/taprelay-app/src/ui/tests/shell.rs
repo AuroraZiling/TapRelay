@@ -76,7 +76,7 @@ fn open_mapping_editor_with_dirty_name(name: &str, edited: &str) -> TestSession 
 }
 
 #[test]
-fn escape_only_closes_the_visible_editor_and_preserves_a_background_group_draft() {
+fn escape_only_closes_the_visible_mapping_editor_and_keeps_saved_group_name() {
     let mut session = open();
     session.settle();
     session.app.press("id:0-2").unwrap();
@@ -86,6 +86,7 @@ fn escape_only_closes_the_visible_editor_and_preserves_a_background_group_draft(
     session.app.type_text("id:group-name", "Editors").unwrap();
 
     session.app.press("id:nav-3").unwrap();
+    session.settle();
     session.app.press_key("escape").unwrap();
     assert!(session.handle.read(|_, ui| ui.groups.editor_open));
 
@@ -198,7 +199,7 @@ fn unmounting_an_active_output_control_releases_its_cancel_region() {
 }
 
 #[test]
-fn quitting_resolves_the_visible_mapping_then_the_background_group() {
+fn quitting_resolves_the_visible_mapping_and_persists_the_background_group() {
     let mut session = open();
     session.settle();
     session.app.press("id:0-2").unwrap();
@@ -217,51 +218,41 @@ fn quitting_resolves_the_visible_mapping_then_the_background_group() {
     session.app.press("id:dialog-discard").unwrap();
     assert_eq!(
         session.app.screen().matches("id:group-leave-dialog"),
-        Ok(true)
+        Ok(false)
     );
-    session.app.press_key("escape").unwrap();
-    assert!(session.handle.read(|_, ui| ui.groups.editor_open));
-    session.app.quit_request().unwrap();
-    session.app.press("id:dialog-discard").unwrap();
     wait_for_quit(&mut session.app);
     let saved = Config::load(&session.path().join("config.json")).unwrap();
-    assert!(saved.foreground_app_rules.groups.is_empty());
+    assert_eq!(saved.foreground_app_rules.groups.len(), 1);
     assert!(saved.custom_mappings.is_empty());
 }
 
 #[test]
-fn quit_request_waits_for_group_save_and_returns_to_the_draft_on_failure() {
+fn quit_request_waits_for_group_save_and_returns_to_the_page_on_failure() {
     let mut session = open();
     session.settle();
     session.app.press("id:0-2").unwrap();
     session.settle();
     session.app.press("id:group-create").unwrap();
-    session.app.clear("id:group-name").unwrap();
-    session.app.type_text("id:group-name", "Editors").unwrap();
-    session.app.press("id:nav-3").unwrap();
-    session.app.quit_request().unwrap();
-    session.app.press("id:dialog-cancel").unwrap();
-    assert!(!session.app.quit());
-    assert_eq!(
-        session.app.screen().input_text("id:group-name"),
-        Ok(Some("Editors"))
-    );
+    session.settle();
+    let default_name = session.handle.read(|_, ui| ui.groups.selected_name.clone());
 
     let broken = session.path().join("missing").join("config.json");
     session.handle.update(false, move |c, _| c.path = broken);
+    session.app.clear("id:group-name").unwrap();
+    session.app.type_text("id:group-name", "Editors").unwrap();
     session.app.quit_request().unwrap();
-    session.app.press("id:dialog-save").unwrap();
     session.wait_until(|_, ui| !ui.groups.form_error.is_empty());
     assert!(!session.app.quit());
     assert_eq!(
         session.app.screen().input_text("id:group-name"),
-        Ok(Some("Editors"))
+        Ok(Some(default_name.as_str()))
     );
 
     let path = session.path().join("config.json");
     session.handle.update(false, move |c, _| c.path = path);
+    session.app.clear("id:group-name").unwrap();
+    session.app.type_text("id:group-name", "Editors").unwrap();
     session.app.quit_request().unwrap();
-    session.app.press("id:dialog-save").unwrap();
     wait_for_quit(&mut session.app);
     let saved = Config::load(&session.path().join("config.json")).unwrap();
     assert_eq!(saved.foreground_app_rules.groups["group-1"].name, "Editors");
@@ -790,4 +781,156 @@ fn sidebar_toggles_and_navigates_in_both_locales() {
             assert_eq!(session.app.screen().matches("id:page-header"), Ok(true));
         }
     }
+}
+
+#[test]
+fn mouse_side_buttons_and_keyboard_navigate_history_and_respect_guards() {
+    use nsh_core::MouseButton;
+
+    let config = config_with_saved_mapping("Speed");
+    let mut session = open_with_config(900., 500., config, None);
+    session.settle();
+
+    let route = |session: &TestSession| session.handle.read(|_, ui| (ui.page, ui.mapping.open));
+    let (back_key, fwd_key) = if cfg!(target_os = "macos") {
+        ("cmd+[", "cmd+]")
+    } else {
+        ("alt+left", "alt+right")
+    };
+
+    assert_eq!(route(&session), (0, false));
+    session.app.press("id:0-1").unwrap();
+    session.settle();
+    assert_eq!(route(&session), (1, false));
+    session.app.press("id:custom-mappings").unwrap();
+    session.settle();
+    assert_eq!(route(&session), (1, true));
+    session.app.press("id:nav-3").unwrap();
+    session.settle();
+    assert_eq!(route(&session), (3, false));
+
+    session
+        .app
+        .press_button("id:taprelay", None, MouseButton::Back)
+        .unwrap();
+    session.settle();
+    assert_eq!(route(&session), (1, true));
+
+    session
+        .app
+        .press_button("id:taprelay", None, MouseButton::Back)
+        .unwrap();
+    session.settle();
+    assert_eq!(route(&session), (1, false));
+
+    session.app.press_key(back_key).unwrap();
+    session.settle();
+    assert_eq!(route(&session), (0, false));
+
+    session
+        .app
+        .press_button("id:taprelay", None, MouseButton::Forward)
+        .unwrap();
+    session.settle();
+    assert_eq!(route(&session), (1, false));
+
+    session.app.press_key(fwd_key).unwrap();
+    session.settle();
+    assert_eq!(route(&session), (1, true));
+
+    session.app.press("id:0-3").unwrap();
+    session.settle();
+    assert_eq!(route(&session), (2, false));
+    session
+        .app
+        .press_button("id:taprelay", None, MouseButton::Forward)
+        .unwrap();
+    session.settle();
+    assert_eq!(route(&session), (2, false));
+    session
+        .app
+        .press_button("id:taprelay", None, MouseButton::Back)
+        .unwrap();
+    session.settle();
+    assert_eq!(route(&session), (1, true));
+
+    session.app.press("id:0-0").unwrap();
+    session.settle();
+    let custom_selector = session.handle.read(|_, ui| {
+        let custom = ui
+            .bindings
+            .iter()
+            .find(|r| r.id.starts_with("mapping-"))
+            .expect("custom mapping overview row must exist");
+        format!("id:summary-{}-{}", custom.function_name, custom.text)
+    });
+    session.app.press(&custom_selector).unwrap();
+    session.settle();
+    assert_eq!(route(&session), (1, true));
+    session
+        .app
+        .press_button("id:taprelay", None, MouseButton::Back)
+        .unwrap();
+    session.settle();
+    assert_eq!(route(&session), (0, false));
+
+    session.app.press(&custom_selector).unwrap();
+    session.settle();
+    session.app.press("id:mapping-edit-1").unwrap();
+    session.app.type_text("id:mapping-name", " Edited").unwrap();
+    session
+        .app
+        .press_button("id:taprelay", None, MouseButton::Back)
+        .unwrap();
+    session.settle();
+    assert_eq!(
+        session.app.screen().matches("id:mapping-leave-dialog"),
+        Ok(true)
+    );
+    assert_eq!(route(&session), (1, true));
+
+    session
+        .app
+        .press_button("id:taprelay", None, MouseButton::Forward)
+        .unwrap();
+    session.app.press_key(fwd_key).unwrap();
+    session.settle();
+    assert_eq!(
+        session.app.screen().matches("id:mapping-leave-dialog"),
+        Ok(true)
+    );
+    assert_eq!(route(&session), (1, true));
+
+    session
+        .app
+        .press_button("id:taprelay", None, MouseButton::Back)
+        .unwrap();
+    session.settle();
+    assert_eq!(
+        session.app.screen().matches("id:mapping-leave-dialog"),
+        Ok(false)
+    );
+    assert_eq!(
+        session.app.screen().input_text("id:mapping-name"),
+        Ok(Some("Speed Edited"))
+    );
+    assert_eq!(route(&session), (1, true));
+
+    session.app.press("id:mapping-record-output").unwrap();
+    session.wait_until(|c, _| c.recording());
+    session
+        .app
+        .press_button("id:taprelay", None, MouseButton::Back)
+        .unwrap();
+    session
+        .app
+        .press_button("id:taprelay", None, MouseButton::Forward)
+        .unwrap();
+    session.settle();
+    assert!(session.handle.read(|c, _| c.recording()));
+    assert_eq!(
+        session.app.screen().matches("id:mapping-leave-dialog"),
+        Ok(false)
+    );
+    assert_eq!(route(&session), (1, true));
 }

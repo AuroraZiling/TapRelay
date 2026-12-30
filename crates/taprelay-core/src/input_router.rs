@@ -219,6 +219,14 @@ impl InputRouter {
         self.passthrough
     }
 
+    pub fn can_start_passthrough(&self) -> bool {
+        !self.recording
+            && self
+                .index
+                .iter()
+                .any(|binding| binding.key.function == FunctionId::AppTogglePassthrough)
+    }
+
     pub fn set_passthrough(&mut self, enabled: bool) -> RouteResult {
         if self.passthrough == enabled {
             return self.stamp(RouteResult::default());
@@ -304,11 +312,7 @@ impl InputRouter {
 
         self.index = next_index;
         self.revision = revision;
-        if self.passthrough
-            && !configs
-                .get(&FunctionId::AppTogglePassthrough)
-                .is_some_and(|config| config.enabled && !config.shortcuts.is_empty())
-        {
+        if self.passthrough && !self.can_start_passthrough() {
             cleanup.outputs.extend(self.set_passthrough(false).outputs);
         }
         self.stamp(cleanup)

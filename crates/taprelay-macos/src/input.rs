@@ -366,10 +366,19 @@ impl Policy {
             }
         }
     }
+    fn cancel_unusable_request(&mut self) {
+        if !self.router.passthrough()
+            && self.link.as_ref().is_some_and(InputLink::capture_requested)
+            && !self.router.can_start_passthrough()
+        {
+            self.stop_capture();
+        }
+    }
     fn sync(&mut self, context: capture::Context) {
         if self.router.passthrough() && !self.link.as_ref().is_some_and(|link| link.epoch() != 0) {
             self.end_capture();
         }
+        self.cancel_unusable_request();
         match self.capture.tick(self.link.as_ref(), context) {
             capture::Transition::Started => {
                 self.motion.clear();
@@ -756,7 +765,9 @@ impl InputHandle {
                     p.recording = recording;
                     p.cancel_mouse_active = false;
                 }
-                p.process(result, Instant::now())
+                let result = p.process(result, Instant::now());
+                p.cancel_unusable_request();
+                result
             }),
             false,
         )
@@ -1163,6 +1174,14 @@ mod tests {
         }
     }
 
+    fn passthrough_configs() -> FunctionConfigs {
+        let mut configs = taprelay_core::function::default_configs();
+        let exit = configs.get_mut(&FunctionId::AppTogglePassthrough).unwrap();
+        exit.enabled = true;
+        exit.shortcuts = vec![Shortcut::keyboard(ModifierSet::empty(), 0x77)];
+        configs
+    }
+
     #[test]
     fn missing_physical_devices_leave_input_local_and_allow_retry() {
         let (sender, _events) = tokio::sync::mpsc::channel(16);
@@ -1171,6 +1190,7 @@ mod tests {
         link.request_profile();
         link.set_ready(1);
         let mut policy = Policy::new(sender);
+        policy.router = InputRouter::new(&passthrough_configs(), 1);
         policy.link = Some(link.clone());
         let mut cx = capture::Context {
             now: Instant::now(),
@@ -1561,6 +1581,64 @@ mod tests {
             CFRelease(replay);
         }
         assert_eq!(link.epoch(), 2);
+    }
+
+    #[test]
+    fn pending_capture_is_revoked_when_recording_or_losing_the_exit_shortcut() {
+        for change in ["record", "disable", "remove"] {
+            let (sender, _events) = tokio::sync::mpsc::channel(16);
+            let (link, reports) = InputLink::channel(Arc::new(AtomicU64::new(1)));
+            link.set_profile_available(true);
+            let mut configs = passthrough_configs();
+            let mut policy = Policy::new(sender);
+            policy.router = InputRouter::new(&configs, 1);
+            policy.router.set_listening(true);
+            policy.link = Some(link.clone());
+            let cx = capture::Context {
+                now: Instant::now(),
+                permitted: true,
+                session_active: true,
+                secure_input: false,
+                input_error: None,
+            };
+            for down in [true, false] {
+                let result = policy.router.route_event(InputEvent {
+                    code: InputCode::Key(0x77),
+                    down,
+                    captured: cx.now,
+                });
+                assert!(policy.process(result, cx.now).consume);
+            }
+            policy.sync(cx);
+            assert!(link.capture_requested() && !policy.router.passthrough());
+            let exit = configs.get_mut(&FunctionId::AppTogglePassthrough).unwrap();
+            let result = match change {
+                "record" => policy.router.set_recording(true),
+                "disable" => {
+                    exit.enabled = false;
+                    policy.router.update_config(&configs, 2)
+                }
+                _ => {
+                    exit.shortcuts.clear();
+                    policy.router.update_config(&configs, 2)
+                }
+            };
+            policy.process(result, cx.now);
+            link.set_ready(1);
+            policy.sync(cx);
+            assert!(!link.capture_requested(), "{change}");
+            assert_eq!(link.epoch(), 0);
+            assert!(!policy.router.passthrough());
+            for down in [true, false] {
+                let result = policy.router.route_event(InputEvent {
+                    code: InputCode::Key(0x1b),
+                    down,
+                    captured: cx.now,
+                });
+                assert!(!policy.process(result, cx.now).consume);
+            }
+            assert!(reports.try_recv().is_err());
+        }
     }
 
     #[test]

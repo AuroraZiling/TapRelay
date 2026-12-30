@@ -10,9 +10,6 @@ concurrency:
 
 permissions: {}
 
-env:
-  VELOPACK_VERSION: '1.2.161'
-
 jobs:
   check:
     name: Check
@@ -84,16 +81,13 @@ jobs:
           $imports = & $dumpbin /nologo /dependents target/release/taprelay.exe
           $crt = $imports -match '^\s*(?:vcruntime|msvcp|msvcr|concrt|ucrtbase|api-ms-win-crt-)\S*\.dll\s*$'
           if ($crt) { throw "Unexpected Windows runtime dependencies: $($crt -join ', ')" }
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+      - uses: ./.github/actions/setup-velopack
         with:
-          dotnet-version: '10.0.x'
-      - name: Install pinned packaging tools
+          target: x86_64-pc-windows-msvc
+      - name: Install pinned signing tool
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          dotnet tool install vpk --version $env:VELOPACK_VERSION --tool-path "$env:RUNNER_TEMP/vpk"
-          & "$env:RUNNER_TEMP/vpk/vpk" --help --skip-updates
-          "$env:RUNNER_TEMP/vpk" >> $env:GITHUB_PATH
           $zip = "$env:RUNNER_TEMP/ssign-windows-x86_64.zip"
           Invoke-WebRequest 'https://github.com/Le-Syl21/ssign/releases/download/v0.1.11/ssign-windows-x86_64.zip' -OutFile $zip
           if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne '3dacba75082d2949bae332f6dfac342843a85838db75deba9721b40b43fe73f0') {
@@ -177,15 +171,10 @@ jobs:
               out.write(f"TAPRELAY_VERSION={version}\n")
       - name: Build release
         run: cargo build --release --locked -p taprelay-app --target "${{ matrix.target }}"
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+      - uses: ./.github/actions/setup-velopack
         with:
-          dotnet-version: '10.0.x'
-      - name: Prepare Velopack
-        run: |
-          python3 -m unittest discover -s scripts/tests -p test_macos_signing_identity.py
-          dotnet tool install vpk --version "$VELOPACK_VERSION" --tool-path "$RUNNER_TEMP/taprelay-vpk"
-          "$RUNNER_TEMP/taprelay-vpk/vpk" --help --skip-updates
-          echo "$RUNNER_TEMP/taprelay-vpk" >> "$GITHUB_PATH"
+          target: ${{ matrix.target }}
+      - run: python3 -m unittest discover -s scripts/tests -p test_macos_signing_identity.py
       - name: Sign, notarize and package
         id: signing
         shell: bash

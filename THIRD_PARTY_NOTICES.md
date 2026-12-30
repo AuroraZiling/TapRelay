@@ -102,11 +102,13 @@ SOFTWARE.
 
 ## Velopack installer and updater
 
-- Source: [Velopack 1.2.161](https://github.com/velopack/velopack/tree/1.2.161),
-  [MIT license](https://github.com/velopack/velopack/blob/1.2.161/LICENSE).
+- Source: [Velopack 1.3.39-g8d2844f](https://github.com/velopack/velopack/tree/1.3.39-g8d2844f),
+  [MIT license](https://github.com/velopack/velopack/blob/1.3.39-g8d2844f/LICENSE).
 - Distribution: Velopack's Windows setup, execution stub and updater, and the
-  updater in the macOS app bundle. These helpers are packaged and signed for
-  TapRelay; their source code is unmodified.
+  updater in the macOS app bundle. TapRelay rebuilds setup and the updaters
+  from unmodified Rust sources with the dependency updates recorded in
+  `scripts/velopack-Cargo.lock.patch`. The execution stub comes from the
+  matching official vpk package. TapRelay signs the distributed helpers.
 
 ```text
 Copyright © 2021 Caelan Sayler

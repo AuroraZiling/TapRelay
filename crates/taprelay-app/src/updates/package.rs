@@ -73,7 +73,7 @@ pub(super) fn download_checked(
     progress: Sender<i16>,
 ) -> Result<PreparedUpdate> {
     {
-        // Velopack 1.2.161 skips its checksum check if the final file already exists.
+        // WORKAROUND(velopack 1.3.39-g8d2844f): existing packages skip checksum verification.
         let _lock = locator.try_get_exclusive_lock()?;
         let cached = locator.get_packages_dir().join(&target.asset.FileName);
         if cached.try_exists()?

@@ -36,7 +36,7 @@ lru = { version = "0.19.0", default-features = false }
 rust-i18n = "4.2.4"
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 semver = "1.0.28"
-velopack = { version = "=1.2.161", features = ["public-utils"] }
+velopack = { version = "=1.3.39-g8d2844f", features = ["public-utils"] }
 
 [build-dependencies]
 serde_json = "1.0.154"
@@ -46,7 +46,7 @@ embed-resource = "3.0.12"
 nsh-engine.workspace = true
 nsh-testing.workspace = true
 time = { version = "0.3.55", features = ["macros"] }
-zip = { version = "8.6.0", default-features = false }
+zip = { version = "9.10.1", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 nsh-platform-windows.workspace = true

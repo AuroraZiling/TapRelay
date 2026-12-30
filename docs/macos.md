@@ -52,12 +52,15 @@ Export one identity of each type. The installer packages the existing TapRelay
 bundle (`io.github.auroraziling.taprelay`); retain the application signing team
 so macOS can recognize the app's previously granted permissions.
 
-To reproduce the CI installer locally, install the workflow's pinned `vpk` tool,
-put both identities and the notarytool profile in the same keychain on the user
-keychain search list, and run:
+To reproduce the CI installer locally, install .NET 10 and extract a fresh copy
+of the [pinned Velopack source](https://github.com/velopack/velopack/archive/8d2844f324a69bd848719ef465b1ae12c5060524.tar.gz)
+into `artifacts/velopack` with its `Cargo.toml` at the top level. Start with an
+empty `artifacts/vpk` directory. Put both identities and the notarytool profile
+in the same keychain on the user keychain search list and run:
 
 ```sh
-TAPRELAY_NOTARY_PROFILE=taprelay scripts/package-macos.sh --release --notarize
+bash scripts/prepare-velopack.sh "$(rustc -vV | sed -n 's/^host: //p')"
+PATH="$PWD/artifacts/vpk:$PATH" TAPRELAY_NOTARY_PROFILE=taprelay scripts/package-macos.sh --release --notarize
 ```
 
 The installer, `releases.osx-<arch>.json`, and its full `.nupkg` are written to

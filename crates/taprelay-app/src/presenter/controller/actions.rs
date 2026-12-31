@@ -234,7 +234,11 @@ impl Controller {
                 self.track_open(outcome)?;
             }
             Action::Homepage => {
-                let outcome = self.desktop.open_url("https://taprelay.ziling.moe");
+                let outcome = self.desktop.open_url(if self.locale().starts_with("zh") {
+                    "https://taprelay.ziling.moe/zh/"
+                } else {
+                    "https://taprelay.ziling.moe/en/"
+                });
                 self.track_open(outcome)?;
             }
             Action::License => {
@@ -392,5 +396,35 @@ impl Controller {
             self.action(ui, action, &value)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::presenter::controller::startup_tests::{controller, ready};
+    use std::sync::{Arc, mpsc};
+
+    #[test]
+    fn homepage_follows_the_effective_language_and_manual_overrides() {
+        let (mut app, _folder) = controller(ready());
+        let (tx, rx) = mpsc::channel();
+        app.desktop = Shell::Proxy(desktop::DesktopProxy::new_with_openers_for_test(
+            Arc::new(|job| job()),
+            move |url| {
+                tx.send(url.to_owned())?;
+                Ok(())
+            },
+            |_| Ok(()),
+        ));
+        app.passed = true;
+        app.system_language = Some("zh-CN".into());
+        app.runtime.config.options.language = Language::System;
+        let mut ui = Presentation::default();
+        app.action(&mut ui, Action::Homepage, "").unwrap();
+        assert_eq!(rx.try_recv().unwrap(), "https://taprelay.ziling.moe/zh/");
+        app.action(&mut ui, Action::Language, "en").unwrap();
+        app.action(&mut ui, Action::Homepage, "").unwrap();
+        assert_eq!(rx.try_recv().unwrap(), "https://taprelay.ziling.moe/en/");
     }
 }

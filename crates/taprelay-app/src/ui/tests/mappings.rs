@@ -1190,3 +1190,48 @@ fn manual_output_search_matches_key_category_and_combined_category_key_in_both_l
         session.app.press_key("escape").unwrap();
     }
 }
+
+#[test]
+fn back_cancels_a_mapping_capture_before_the_worker_reports_it_started() {
+    let mut session = open();
+    session.handle.update(true, |c, ui| {
+        c.mapping_command(ui, "create", "").unwrap();
+        c.mapping_command(ui, "capture-input", "0").unwrap();
+        assert!(c.runtime.capture_may_be_active() && !c.recording());
+        c.mapping_command(ui, "back", "").unwrap();
+    });
+    session.settle();
+    assert!(session.handle.read(|c, ui| !ui.mapping.editor
+        && !ui.mapping.leave_open
+        && !c.runtime.capture_may_be_active()));
+}
+
+#[test]
+fn back_confirms_a_completed_output_capture_before_the_next_ui_sync() {
+    let mut session = open();
+    session.handle.update(true, |c, ui| {
+        c.mapping_command(ui, "create", "").unwrap();
+        c.mapping_command(ui, "capture-output", "").unwrap();
+    });
+    session.wait_until(|c, _| {
+        c.runtime
+            .capture()
+            .is_some_and(|cap| cap.phase == CapturePhase::Recording)
+    });
+    session.handle.update(true, |c, ui| {
+        c.runtime.headless_press_key(0x78).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while c.runtime.busy() {
+            c.runtime.poll();
+            assert!(Instant::now() < deadline, "capture did not finish");
+            std::thread::yield_now();
+        }
+        assert!(c.runtime.custom_capture_result.is_some());
+        assert!(ui.mapping.selected_output.value.is_empty());
+        c.mapping_command(ui, "back", "").unwrap();
+    });
+    assert!(session.handle.read(|c, ui| ui.mapping.editor
+        && ui.mapping.leave_open
+        && c.mapping_draft.is_some()
+        && ui.mapping.selected_output.value == "key/66"));
+}

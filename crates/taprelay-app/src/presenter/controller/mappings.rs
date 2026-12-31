@@ -38,6 +38,7 @@ impl Controller {
     }
 
     pub fn mapping_dirty(&mut self, ui: &mut Presentation) -> bool {
+        self.sync_mapping_capture(ui);
         self.mapping_pull(ui);
         self.mapping_draft
             .as_ref()
@@ -52,9 +53,7 @@ impl Controller {
         if self.pending_mappings.is_some() {
             return Ok(false);
         }
-        if self.recording() {
-            self.cancel_capture()?;
-        }
+        self.cancel_capture()?;
         if self.mapping_dirty(ui) {
             self.pending_navigation = next;
             ui.mapping.leave_open = true;
@@ -113,6 +112,7 @@ impl Controller {
             _ => {}
         }
         anyhow::ensure!(!self.editor_locked(), self.tr(keys::RUNTIME_BUSY));
+        self.sync_mapping_capture(ui);
         self.mapping_pull(ui);
         ui.mapping.error = "".into();
         match command {
@@ -351,27 +351,7 @@ impl Controller {
             .join(" / ")
     }
 
-    pub fn sync_mapping_operation(&mut self, ui: &mut Presentation) {
-        if !self.runtime.busy()
-            && let Some((candidate, purpose)) = self.pending_mappings.take()
-        {
-            if self.runtime.take_custom_mappings_saved() == Some(true)
-                && self.runtime.config.custom_mappings == candidate
-            {
-                match purpose {
-                    MappingSave::Editor => {
-                        if let Err(error) = self.mapping_finish_leave(ui) {
-                            ui.mapping.error = error.to_string();
-                        }
-                    }
-                    MappingSave::Change => {}
-                }
-            } else {
-                ui.mapping.saving = false;
-                ui.mapping.error = self.tr(keys::COMMON_SAVE_FAILED);
-                self.pending_navigation = None;
-            }
-        }
+    fn sync_mapping_capture(&mut self, ui: &mut Presentation) {
         if let Some((serial, output, slot, shortcut)) = self.runtime.custom_capture_result.clone()
             && serial != self.last_mapping_capture
         {
@@ -393,6 +373,30 @@ impl Controller {
                 self.sync_mapping_draft(ui);
             }
         }
+    }
+
+    pub fn sync_mapping_operation(&mut self, ui: &mut Presentation) {
+        if !self.runtime.busy()
+            && let Some((candidate, purpose)) = self.pending_mappings.take()
+        {
+            if self.runtime.take_custom_mappings_saved() == Some(true)
+                && self.runtime.config.custom_mappings == candidate
+            {
+                match purpose {
+                    MappingSave::Editor => {
+                        if let Err(error) = self.mapping_finish_leave(ui) {
+                            ui.mapping.error = error.to_string();
+                        }
+                    }
+                    MappingSave::Change => {}
+                }
+            } else {
+                ui.mapping.saving = false;
+                ui.mapping.error = self.tr(keys::COMMON_SAVE_FAILED);
+                self.pending_navigation = None;
+            }
+        }
+        self.sync_mapping_capture(ui);
         ui.mapping.busy = self.editor_locked();
         let capture = self
             .runtime

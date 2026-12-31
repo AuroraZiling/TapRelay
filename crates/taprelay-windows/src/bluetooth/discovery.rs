@@ -199,33 +199,30 @@ fn classify_device(
     use windows::Devices::Bluetooth::{
         BluetoothLEAppearanceCategories, BluetoothMajorClass, BluetoothMinorClass,
     };
-    if major == Some(BluetoothMajorClass::Computer.0 as u16) {
-        return if matches!(
-            minor,
-            Some(m)
-                if m == BluetoothMinorClass::ComputerPalmSize.0 as u16
-                    || m == BluetoothMinorClass::ComputerTablet.0 as u16
-        ) {
-            DeviceKind::Tablet
-        } else {
-            DeviceKind::Computer
-        };
-    }
     if major == Some(BluetoothMajorClass::Phone.0 as u16) {
         return DeviceKind::Phone;
     }
-    // Missing properties must not match a failed static API lookup (None).
-    if let Some(category) = appearance {
-        if BluetoothLEAppearanceCategories::Phone().ok() == Some(category) {
-            return DeviceKind::Phone;
-        }
-        if BluetoothLEAppearanceCategories::Computer().ok() == Some(category) {
-            return if matches!(subcategory, Some(5 | 7)) {
-                DeviceKind::Tablet
-            } else {
-                DeviceKind::Computer
-            };
-        }
+    let classic_computer = major == Some(BluetoothMajorClass::Computer.0 as u16);
+    let le_computer = appearance
+        .is_some_and(|category| BluetoothLEAppearanceCategories::Computer().ok() == Some(category));
+    // iPads can advertise Handheld (4). Classic and LE computer subtypes share these codes.
+    let is_tablet = |value: u16| {
+        value == BluetoothMinorClass::ComputerHandheld.0 as u16
+            || value == BluetoothMinorClass::ComputerPalmSize.0 as u16
+            || value == BluetoothMinorClass::ComputerTablet.0 as u16
+    };
+    if (classic_computer && minor.is_some_and(is_tablet))
+        || (le_computer && subcategory.is_some_and(is_tablet))
+    {
+        return DeviceKind::Tablet;
+    }
+    if classic_computer || le_computer {
+        return DeviceKind::Computer;
+    }
+    if appearance
+        .is_some_and(|category| BluetoothLEAppearanceCategories::Phone().ok() == Some(category))
+    {
+        return DeviceKind::Phone;
     }
     DeviceKind::Unknown
 }
@@ -235,6 +232,31 @@ fn classify_device(
 mod classification_tests {
     use super::*;
     use taprelay_core::state::DeviceKind;
+
+    #[test]
+    fn handheld_computers_including_ipads_use_the_tablet_kind() {
+        assert_eq!(
+            classify_device(Some(1), Some(4), None, None),
+            DeviceKind::Tablet
+        );
+        let computer =
+            windows::Devices::Bluetooth::BluetoothLEAppearanceCategories::Computer().unwrap();
+        assert_eq!(
+            classify_device(None, None, Some(computer), Some(4)),
+            DeviceKind::Tablet
+        );
+    }
+
+    #[test]
+    fn generic_computer_class_preserves_an_explicit_le_tablet_appearance() {
+        let computer =
+            windows::Devices::Bluetooth::BluetoothLEAppearanceCategories::Computer().unwrap();
+        assert_eq!(
+            classify_device(Some(1), Some(0), Some(computer), Some(7)),
+            DeviceKind::Tablet
+        );
+    }
+
     #[test]
     fn system_classification_handles_missing_and_unknown_properties() {
         assert_eq!(classify_device(None, None, None, None), DeviceKind::Unknown);

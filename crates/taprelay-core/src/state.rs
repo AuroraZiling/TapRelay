@@ -80,7 +80,9 @@ pub fn upsert_target(targets: &mut Vec<Target>, mut target: Target) {
         if target.pairing == Knowledge::Unknown {
             target.pairing = previous.pairing;
         }
-        if target.kind == DeviceKind::Unknown {
+        if target.kind == DeviceKind::Unknown
+            || (target.kind == DeviceKind::Computer && previous.kind == DeviceKind::Tablet)
+        {
             target.kind = previous.kind;
         }
         if previous.availability == crate::devices::Availability::Nearby {
@@ -155,6 +157,28 @@ mod tests {
         assert_eq!(rows[0].kind, DeviceKind::Tablet);
         assert!(rows[0].matches_id("classic-endpoint"));
         assert!(rows[0].matches_id("le-endpoint"));
+    }
+    #[test]
+    fn tablet_classification_survives_a_generic_computer_subscription() {
+        let tablet = Target {
+            id: "classic".into(),
+            identity: vec!["same-device".into()],
+            kind: DeviceKind::Tablet,
+            ..Default::default()
+        };
+        let subscriber = Target {
+            id: "le".into(),
+            kind: DeviceKind::Computer,
+            subscribed: Knowledge::Yes,
+            ..tablet.clone()
+        };
+        for (first, second) in [(tablet.clone(), subscriber.clone()), (subscriber, tablet)] {
+            let mut rows = vec![first];
+            upsert_target(&mut rows, second);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].id, "le");
+            assert_eq!(rows[0].kind, DeviceKind::Tablet);
+        }
     }
     #[test]
     fn same_name_different_devices_remain_separate() {

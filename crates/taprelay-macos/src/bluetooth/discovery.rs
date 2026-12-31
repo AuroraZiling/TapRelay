@@ -98,7 +98,7 @@ fn target(
             name.into()
         },
         kind: match (major, minor) {
-            (1, 5 | 7) => DeviceKind::Tablet,
+            (1, 4 | 5 | 7) => DeviceKind::Tablet,
             (1, _) => DeviceKind::Computer,
             (2, _) => DeviceKind::Phone,
             _ => DeviceKind::Unknown,
@@ -262,6 +262,12 @@ mod tests {
         assert!(incoming.try_recv().is_ok());
         assert!(discovery.poll(true).is_none());
         assert!(matches!(incoming.try_recv(), Err(TryRecvError::Empty)));
+    }
+
+    #[test]
+    fn handheld_class_uses_the_tablet_icon_even_without_a_model_name() {
+        let device = target("001122334455", "Receiver", None, true, 0x6a0110).unwrap();
+        assert_eq!(device.kind, DeviceKind::Tablet);
     }
 
     #[test]

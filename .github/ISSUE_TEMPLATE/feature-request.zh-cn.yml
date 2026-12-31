@@ -3,11 +3,10 @@ description: 提议 TapRelay 相关的功能
 title: "[Feat] "
 labels:
   - enhancement
-type: feature
 body:
   - type: checkboxes
     attributes:
-      label: 请先使用搜索功能查看该功能是否已被提议过。
+      label: 已有建议
       options:
         - label: 我已搜索过重复的 Issue。
           required: true
@@ -15,17 +14,15 @@ body:
     id: description
     attributes:
       label: 新功能描述
-      description: 请详细描述你想要添加的新功能
+      description: 你想完成什么操作？希望新功能如何帮助你？
     validations:
       required: true
   - type: input
     id: version
     attributes:
       label: 应用版本
-      description: 输入你正在使用的版本
-      placeholder: 例如 0.1.0
-    validations:
-      required: true
+      description: 可选。如果建议涉及已有功能，请注明当前使用的版本。
+      placeholder: 例如 0.6.3
   - type: textarea
     id: alternatives
     attributes:

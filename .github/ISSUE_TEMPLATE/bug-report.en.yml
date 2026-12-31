@@ -3,8 +3,10 @@ description: Submit a bug report to help improve TapRelay
 title: "[Bug] "
 labels:
   - bug
-type: bug
 body:
+  - type: markdown
+    attributes:
+      value: This report is public. [Report security vulnerabilities privately](https://github.com/AuroraZiling/TapRelay/security/advisories/new).
   - type: checkboxes
     attributes:
       label: Please confirm the following
@@ -22,23 +24,35 @@ body:
     id: version
     attributes:
       label: App Version
-      description: The version where the problem occurs; for local builds, please include the commit number.
-      placeholder: e.g. 0.1.0
+      description: For local builds, include the commit hash.
+      placeholder: e.g. 0.6.3
+    validations:
+      required: true
+  - type: dropdown
+    id: installation
+    attributes:
+      label: Installation
+      options:
+        - Windows installer (Setup.exe)
+        - Windows portable (ZIP)
+        - macOS installer (PKG)
+        - Local build
     validations:
       required: true
   - type: textarea
     id: environment
     attributes:
       label: Runtime Environment
-      description: Information such as the operating system and hardware environment where the problem occurs.
-      placeholder: e.g. Windows 11 22631
+      description: |
+        Include your OS version and any relevant hardware, such as the Bluetooth adapter and receiver.
+        On Windows, note whether TapRelay ran as administrator. On macOS, list your Mac chip and the status of Bluetooth, Accessibility and Input Monitoring permissions.
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
       label: Steps to Reproduce
-      description: Note the relevant shortcuts and whether the software is running as administrator. If the issue is intermittent, please describe how often it occurs.
+      description: Include relevant shortcuts and how often the problem occurs.
       placeholder: If it cannot be reproduced, you may leave this blank
   - type: textarea
     id: expected
@@ -47,6 +61,14 @@ body:
       description: Briefly and clearly describe the result you expected.
     validations:
       required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Connection diagnostics
+      description: |
+        For Bluetooth issues, paste the summary from **Receiver → More actions → Copy diagnostics** or **Copy diagnostics** on the startup error screen.
+        Before sharing logs or screenshots, remove personal paths, device identifiers and other sensitive details.
+      render: text
   - type: textarea
     id: additional
     attributes:

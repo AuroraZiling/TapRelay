@@ -3,8 +3,10 @@ description: 提交错误报告以帮助改进 TapRelay
 title: "[Bug] "
 labels:
   - bug
-type: bug
 body:
+  - type: markdown
+    attributes:
+      value: 此报告将公开显示。如发现安全漏洞，请[私下报告](https://github.com/AuroraZiling/TapRelay/security/advisories/new)。
   - type: checkboxes
     attributes:
       label: 请确认以下事项
@@ -22,23 +24,35 @@ body:
     id: version
     attributes:
       label: 应用版本
-      description: 出现问题的版本；本地构建请附上提交编号。
-      placeholder: 例如 0.1.0
+      description: 本地构建请附上提交哈希。
+      placeholder: 例如 0.6.3
+    validations:
+      required: true
+  - type: dropdown
+    id: installation
+    attributes:
+      label: 安装方式
+      options:
+        - Windows 安装版（Setup.exe）
+        - Windows 便携版（ZIP）
+        - macOS 安装版（PKG）
+        - 本地构建
     validations:
       required: true
   - type: textarea
     id: environment
     attributes:
       label: 运行环境
-      description: 出现问题的操作系统、硬件环境等信息。
-      placeholder: 例如 Windows 11 22631
+      description: |
+        请填写操作系统版本及相关硬件信息，如蓝牙适配器、接收设备型号。
+        Windows 请注明是否以管理员身份运行 TapRelay。macOS 请注明 Mac 芯片型号及蓝牙、辅助功能和输入监控权限的授权状态。
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
       label: 复现步骤
-      description: 注明相关快捷键，以及软件是否以管理员身份运行。如果问题偶发，请说明出现频率。
+      description: 请注明相关快捷键和问题出现的频率。
       placeholder: 如果无法重现，可留空
   - type: textarea
     id: expected
@@ -47,6 +61,14 @@ body:
       description: 简洁明了地描述你期望发生的结果。
     validations:
       required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: 连接诊断
+      description: |
+        若涉及蓝牙连接，请选择「接收设备 → 更多操作 → 复制连接诊断」，将摘要粘贴到此处。启动出错时也可直接选择「复制连接诊断」。
+        分享日志或截图前，请移除个人路径、设备标识和其他敏感信息。
+      render: text
   - type: textarea
     id: additional
     attributes:

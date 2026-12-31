@@ -74,7 +74,7 @@ pub fn output_keycaps(keys: Vec<String>) -> View {
 fn inline_keycaps(keys: &[String], accent: bool) -> View {
     view()
         .flex_row()
-        .flex_wrap()
+        .when(keys.len() > 2, |row| row.flex_wrap())
         .items_center()
         .max_w_full()
         .gap(rems(0.25))

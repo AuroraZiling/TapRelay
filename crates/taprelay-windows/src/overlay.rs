@@ -1,4 +1,6 @@
 //! A non-activating, click-through layered window. All handles stay on the UI thread.
+mod text;
+
 use crate::native::OwnedWindow;
 use std::{
     cell::RefCell,
@@ -114,15 +116,6 @@ impl Drop for Surface {
     }
 }
 
-struct Font(HFONT);
-impl Drop for Font {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = DeleteObject(self.0.into());
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 struct Placement {
     work: RECT,
@@ -180,6 +173,7 @@ impl Timeline {
 
 struct State {
     window: HWND,
+    text_renderer: text::Renderer,
     surface: Option<Surface>,
     placement: Option<Placement>,
     timeline: Option<Timeline>,
@@ -228,7 +222,14 @@ impl State {
             self.placement = Some(foreground_placement()?);
         }
         let placement = self.placement.expect("visible placement");
-        self.surface = Some(render(locale, text, background, foreground, placement)?);
+        self.surface = Some(render(
+            &self.text_renderer,
+            locale,
+            text,
+            background,
+            foreground,
+            placement,
+        )?);
         if let Some(duration) = duration {
             if let Some(timeline) = &mut self.timeline {
                 timeline.replace(now, duration);
@@ -359,6 +360,7 @@ impl Overlay {
             )?);
             let state = Box::new(RefCell::new(State {
                 window: window.0,
+                text_renderer: text::Renderer::new()?,
                 surface: None,
                 placement: None,
                 timeline: None,
@@ -410,44 +412,10 @@ impl Drop for Overlay {
     }
 }
 
-fn measure(dc: HDC, text: &str) -> i32 {
-    if text.is_empty() {
-        return 0;
-    }
-    let mut text: Vec<u16> = text.encode_utf16().collect();
-    let mut rect = RECT::default();
-    unsafe {
-        DrawTextW(
-            dc,
-            &mut text,
-            &mut rect,
-            DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
-        );
-    }
-    rect.right
-}
-
-fn elide(dc: HDC, text: &str, available: i32) -> String {
-    if measure(dc, text) <= available {
-        return text.into();
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let (mut low, mut high) = (0, chars.len());
-    while low < high {
-        let mid = (low + high).div_ceil(2);
-        let candidate: String = chars[..mid].iter().chain(std::iter::once(&'…')).collect();
-        if measure(dc, &candidate) <= available {
-            low = mid;
-        } else {
-            high = mid - 1;
-        }
-    }
-    chars[..low].iter().chain(std::iter::once(&'…')).collect()
-}
-
 fn render(
+    renderer: &text::Renderer,
     locale: &str,
-    (prefix, device, suffix): (&str, &str, &str),
+    parts: (&str, &str, &str),
     background: [u8; 3],
     foreground: [u8; 3],
     placement: Placement,
@@ -457,68 +425,8 @@ fn render(
     let max_width = px(520.0)
         .min(placement.work.right - placement.work.left - px(16.0))
         .max(1);
-    let mut surface = Surface::new(max_width, px(60.0))?;
-    let (face, weight) = if locale == "zh-CN" {
-        (w!("Microsoft YaHei UI"), FW_NORMAL)
-    } else {
-        (w!("Segoe UI"), FW_MEDIUM)
-    };
-    let font = Font(unsafe {
-        CreateFontW(
-            -px(14.0),
-            0,
-            0,
-            0,
-            weight.0 as i32,
-            0,
-            0,
-            0,
-            DEFAULT_CHARSET,
-            OUT_DEFAULT_PRECIS,
-            CLIP_DEFAULT_PRECIS,
-            ANTIALIASED_QUALITY,
-            DEFAULT_PITCH.0 as u32,
-            face,
-        )
-    });
-    if font.0.is_invalid() {
-        return Err(windows::core::Error::from_thread());
-    }
-    let previous = unsafe { SelectObject(surface.dc, font.0.into()) };
-    let device = elide(
-        surface.dc,
-        device,
-        max_width - px(CONTENT_INSET) - measure(surface.dc, prefix) - measure(surface.dc, suffix),
-    );
-    let text = format!("{prefix}{device}{suffix}");
-    let width = (measure(surface.dc, &text) + px(CONTENT_INSET)).min(max_width);
-    unsafe {
-        SelectObject(surface.dc, previous);
-    }
-    if width != max_width {
-        surface = Surface::new(width, px(60.0))?;
-    }
-    surface.pixels().fill(0);
-    unsafe {
-        let previous = SelectObject(surface.dc, font.0.into());
-        SetBkMode(surface.dc, TRANSPARENT);
-        SetTextColor(surface.dc, COLORREF(0x00ffffff));
-        let mut rect = RECT {
-            left: px(TEXT_LEFT),
-            top: px(8.0),
-            right: width - px(24.0),
-            bottom: px(52.0),
-        };
-        let mut text: Vec<u16> = text.encode_utf16().collect();
-        DrawTextW(
-            surface.dc,
-            &mut text,
-            &mut rect,
-            DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
-        );
-        let _ = GdiFlush();
-        SelectObject(surface.dc, previous);
-    }
+    let mut surface = renderer.mask(locale, parts, max_width, scale)?;
+    let width = surface.width;
     let logical_width = width as f32 / scale;
     let pixels = surface.pixels();
     for (index, pixel) in pixels.iter_mut().enumerate() {

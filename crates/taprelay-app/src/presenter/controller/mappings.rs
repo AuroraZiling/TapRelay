@@ -1,12 +1,12 @@
 use super::*;
 use crate::{
     platform,
-    presenter::presentation::{MappingOutputOption, MappingRow, input},
+    presenter::presentation::{MappingInput, MappingOutputOption, MappingRow, input},
 };
 use std::collections::BTreeSet;
 use taprelay_core::{
     function::ModifierSet,
-    input::MouseButton,
+    input::{InputCode, MouseButton},
     mapping::{self, CustomMapping, MappingOutput, RuleId},
 };
 
@@ -156,7 +156,6 @@ impl Controller {
                 ui.mapping.open = true;
                 ui.mapping.editor = true;
                 ui.mapping.new_mapping = new;
-                ui.mapping.entry_mode = 0;
                 self.sync_output_options(ui);
                 ui.mapping.focus_request += 1;
                 ui.mapping.name = self.mapping_draft.as_ref().unwrap().mapping.name.clone();
@@ -282,6 +281,16 @@ impl Controller {
         if let Some((_, message)) = self.mapping_conflict() {
             bail!(message);
         }
+        if let Some(draft) = &self.mapping_draft {
+            anyhow::ensure!(
+                !draft.mapping.shortcuts.is_empty(),
+                self.tr(keys::MAPPINGS_MISSING_INPUT)
+            );
+            anyhow::ensure!(
+                draft.mapping.output.valid(),
+                self.tr(keys::MAPPINGS_MISSING_OUTPUT)
+            );
+        }
         anyhow::ensure!(
             mapping::valid(
                 &self.runtime.config.functions,
@@ -314,7 +323,10 @@ impl Controller {
             .mapping
             .shortcuts
             .iter()
-            .map(|shortcut| input::shortcut_labels(self.locale(), shortcut))
+            .map(|shortcut| MappingInput {
+                keys: input::shortcut_labels(self.locale(), shortcut),
+                primary: shortcut.primary_code(),
+            })
             .collect();
         let mut scopes = vec![crate::presenter::presentation::ForegroundAppScopeOption {
             id: "".into(),
@@ -585,7 +597,7 @@ fn keyboard_option(locale: &str, key: u8, usage: u8) -> MappingOutputOption {
     MappingOutputOption {
         label: platform::key_name(key),
         value: format!("key/{usage}"),
-        is_mouse: false,
+        primary: Some(InputCode::Key(key)),
         category: rust_i18n::t!(keys::INPUT_KEYBOARD, locale = locale).into_owned(),
     }
 }
@@ -599,7 +611,7 @@ fn output_option(locale: &str, output: MappingOutput) -> MappingOutputOption {
         MappingOutput::Mouse { button } => MappingOutputOption {
             label: input::mouse_button_label(locale, button),
             value: format!("mouse/{}", button as usize),
-            is_mouse: true,
+            primary: Some(InputCode::Mouse(button)),
             category: rust_i18n::t!(keys::INPUT_MOUSE, locale = locale).into_owned(),
         },
     }

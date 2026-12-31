@@ -190,7 +190,26 @@ fn saving_an_invalid_mapping_from_the_leave_dialog_returns_to_editor_with_error(
     );
     assert_eq!(
         last_focused_command(&session),
-        node_id_by_test_id(&session, "mapping-name")
+        node_id_by_test_id(&session, "mapping-add-input")
+    );
+    assert_eq!(
+        session.handle.read(|_, ui| ui.mapping.error),
+        session.handle.read(|c, _| c.tr("mappings.missing_input"))
+    );
+    session.app.press("id:mapping-add-input").unwrap();
+    session.wait_until(|c, _| c.recording());
+    session.app.press_key("f8").unwrap();
+    session.wait_until(|c, _| !c.recording());
+    session.app.clear_commands();
+    session.app.press("id:mapping-save").unwrap();
+    session.settle();
+    assert_eq!(
+        last_focused_command(&session),
+        node_id_by_test_id(&session, "mapping-record-output")
+    );
+    assert_eq!(
+        session.handle.read(|_, ui| ui.mapping.error),
+        session.handle.read(|c, _| c.tr("mappings.missing_output"))
     );
 }
 
@@ -244,6 +263,57 @@ fn mapping_shortcuts_cancel_recording_without_changing_inputs_and_remove_without
 }
 
 #[test]
+fn adding_and_removing_an_alternate_shortcut_keeps_keyboard_focus_in_the_editor() {
+    let mut session = open();
+    session.app.press("id:0-1").unwrap();
+    session.settle();
+    session.app.press("id:custom-mappings").unwrap();
+    session.app.press("id:mapping-create").unwrap();
+    for key in ["f7", "f8"] {
+        session.app.press("id:mapping-add-input").unwrap();
+        session.wait_until(|c, _| c.recording());
+        session.app.press_key(key).unwrap();
+        session.wait_until(|c, _| !c.recording());
+    }
+    session.settle();
+    assert!(
+        !session
+            .app
+            .screen()
+            .matches("id:mapping-add-input")
+            .unwrap()
+    );
+    assert_eq!(
+        last_focused_command(&session),
+        node_id_by_test_id(&session, "mapping-input-1")
+    );
+    session.app.press_key("enter").unwrap();
+    session.wait_until(|c, ui| c.recording() && ui.mapping.capture_slot == 1);
+    session.app.press_key("f9").unwrap();
+    session.wait_until(|c, _| !c.recording());
+    session.app.press("id:mapping-remove-input-0").unwrap();
+    session.settle();
+    assert_eq!(
+        session
+            .handle
+            .read(|_, ui| ui.mapping.inputs[0].keys.clone()),
+        ["F9"]
+    );
+    assert_eq!(
+        last_focused_command(&session),
+        node_id_by_test_id(&session, "mapping-input-0")
+    );
+    session.app.press_key("tab").unwrap();
+    session.app.press_key("enter").unwrap();
+    session.settle();
+    assert!(session.handle.read(|_, ui| ui.mapping.inputs.is_empty()));
+    assert_eq!(
+        last_focused_command(&session),
+        node_id_by_test_id(&session, "mapping-add-input")
+    );
+}
+
+#[test]
 fn searchable_output_choice_hides_mouse_modifiers_and_restores_keyboard_modifiers() {
     let ctrl_label = if cfg!(target_os = "macos") {
         "Control"
@@ -255,7 +325,6 @@ fn searchable_output_choice_hides_mouse_modifiers_and_restores_keyboard_modifier
     session.settle();
     session.app.press("id:custom-mappings").unwrap();
     session.app.press("id:mapping-create").unwrap();
-    session.app.press("id:entry-mode-1").unwrap();
 
     for value in ["key/66", "mouse/4", "key/67"] {
         let option = session.handle.read(move |_, ui| {
@@ -285,26 +354,24 @@ fn searchable_output_choice_hides_mouse_modifiers_and_restores_keyboard_modifier
             value
         );
 
-        if option.is_mouse {
-            for mode in ["id:entry-mode-0", "id:entry-mode-1"] {
-                session.app.press(mode).unwrap();
-                for idx in 0..4 {
-                    assert!(
-                        !session
-                            .app
-                            .screen()
-                            .matches(&format!("id:output-modifier-{idx}"))
-                            .unwrap()
-                    );
-                }
-                let preview = session
-                    .app
-                    .screen()
-                    .match_texts("id:mapping-output-preview")
-                    .unwrap()
-                    .join(" ");
-                assert!(!preview.contains(ctrl_label));
+        if option.is_mouse() {
+            for idx in 0..4 {
+                assert!(
+                    !session
+                        .app
+                        .screen()
+                        .matches(&format!("id:output-modifier-{idx}"))
+                        .unwrap()
+                );
             }
+            let preview = session
+                .app
+                .screen()
+                .match_texts("id:mapping-output-preview")
+                .unwrap()
+                .join(" ");
+            assert!(preview.contains(&option.label));
+            assert!(!preview.contains(ctrl_label));
         } else {
             for idx in 0..4 {
                 assert!(
@@ -334,6 +401,82 @@ fn searchable_output_choice_hides_mouse_modifiers_and_restores_keyboard_modifier
 }
 
 #[test]
+fn recording_and_search_edit_the_same_output_without_losing_modifiers() {
+    let mut session = open();
+    session.app.press("id:0-1").unwrap();
+    session.settle();
+    session.app.press("id:custom-mappings").unwrap();
+    session.app.press("id:mapping-create").unwrap();
+    session.app.press("id:output-modifier-1").unwrap();
+    session.app.press("id:mapping-output-choice").unwrap();
+    session
+        .app
+        .type_text("id:mapping-output-search", "F9")
+        .unwrap();
+    session.app.press_key("enter").unwrap();
+    session.settle();
+
+    for (key, expected) in [("escape", "F9"), ("f10", "F10")] {
+        session.app.press("id:mapping-record-output").unwrap();
+        session.wait_until(|controller, _| controller.recording());
+        session.app.press_key(key).unwrap();
+        session.wait_until(|controller, _| !controller.recording());
+        let preview = session
+            .app
+            .screen()
+            .match_texts("id:mapping-output-preview")
+            .unwrap()
+            .join(" ");
+        assert!(preview.contains("Shift") && preview.contains(expected));
+    }
+
+    session.app.press("id:mapping-output-choice").unwrap();
+    session.app.press_key("escape").unwrap();
+    session.settle();
+    assert!(session.handle.read(|_, ui| ui.mapping.editor
+        && !ui.mapping.leave_open
+        && ui.mapping.shift
+        && ui.mapping.selected_output.label == "F10"));
+}
+
+#[test]
+fn footer_cancel_returns_immediately_or_confirms_unsaved_changes() {
+    let mut session = open();
+    session.app.press("id:0-1").unwrap();
+    session.settle();
+    session.app.press("id:custom-mappings").unwrap();
+    session.app.press("id:mapping-create").unwrap();
+    session.app.press("id:mapping-cancel").unwrap();
+    session.settle();
+    assert!(session.app.screen().matches("id:mapping-create").unwrap());
+
+    session.app.press("id:mapping-create").unwrap();
+    session
+        .app
+        .type_text("id:mapping-name", "Playback")
+        .unwrap();
+    session.app.press("id:mapping-cancel").unwrap();
+    session
+        .app
+        .press("id:mapping-leave-dialog >> id:dialog-cancel")
+        .unwrap();
+    session.settle();
+    assert!(session.handle.read(|_, ui| ui.mapping.editor
+        && !ui.mapping.leave_open
+        && ui.mapping.name == "Playback"));
+    session.app.press("id:mapping-cancel").unwrap();
+    session.app.press("id:dialog-discard").unwrap();
+    session.settle();
+    assert!(session.handle.read(|c, ui| !ui.mapping.editor
+        && c.mapping_draft.is_none()
+        && c.runtime.config.custom_mappings.is_empty()));
+    assert_eq!(
+        last_focused_command(&session),
+        node_id_by_test_id(&session, "mapping-create")
+    );
+}
+
+#[test]
 fn edits_mapping_text_and_keeps_or_discards_the_draft() {
     let mut session = open();
     session.app.press("id:0-1").unwrap();
@@ -345,7 +488,6 @@ fn edits_mapping_text_and_keeps_or_discards_the_draft() {
         .type_text("id:mapping-name", "Playback 中文")
         .unwrap();
 
-    session.app.press("id:entry-mode-1").unwrap();
     session.app.press("id:mapping-output-choice").unwrap();
     assert!(
         session
@@ -645,7 +787,7 @@ fn mapping_conflict_rerecords_only_the_overlapping_slot_without_leaving_or_losin
 }
 
 #[test]
-fn output_recording_accepts_tab_and_escape_cancels_without_changing_output() {
+fn output_recording_accepts_navigation_keys_and_escape_preserves_the_output() {
     let mut session = open();
     session.app.press("id:0-1").unwrap();
     session.settle();
@@ -653,7 +795,9 @@ fn output_recording_accepts_tab_and_escape_cancels_without_changing_output() {
     session.app.press("id:mapping-create").unwrap();
 
     for (key, expected_output) in [
+        ("enter", "key/40"),
         ("tab", "key/43"),
+        ("space", "key/44"),
         ("shift+tab", "key/43"),
         ("escape", "key/43"),
     ] {
@@ -696,7 +840,6 @@ fn records_input_selects_a_filtered_output_and_saves_through_controls() {
         .join("");
     assert!(input_chip.contains("F8"));
 
-    session.app.press("id:entry-mode-1").unwrap();
     session.app.press("id:mapping-output-choice").unwrap();
     session
         .app
@@ -704,13 +847,13 @@ fn records_input_selects_a_filtered_output_and_saves_through_controls() {
         .unwrap();
     session.app.press_key("enter").unwrap();
     session.settle();
-    let choice_text = session
+    let output_preview = session
         .app
         .screen()
-        .match_texts("id:mapping-output-choice")
+        .match_texts("id:mapping-output-preview")
         .unwrap()
         .join(" ");
-    assert!(choice_text.contains("F9"));
+    assert!(output_preview.contains("F9"));
 
     session.app.clear_commands();
     session.app.press("id:mapping-save").unwrap();
@@ -735,6 +878,46 @@ fn records_input_selects_a_filtered_output_and_saves_through_controls() {
             modifiers: 0,
         }
     );
+}
+
+#[test]
+fn save_shortcut_applies_the_description_only_while_editing() {
+    let mut session = open();
+    let save = if cfg!(target_os = "macos") {
+        "cmd+s"
+    } else {
+        "ctrl+s"
+    };
+    session.app.press("id:0-1").unwrap();
+    session.settle();
+    session.app.press("id:custom-mappings").unwrap();
+    session.app.press("id:mapping-create").unwrap();
+    for (button, key) in [
+        ("id:mapping-add-input", "f7"),
+        ("id:mapping-record-output", "f8"),
+    ] {
+        session.app.press(button).unwrap();
+        session.wait_until(|c, _| c.recording());
+        session.app.press_key(key).unwrap();
+        session.wait_until(|c, _| !c.recording());
+    }
+    session.app.type_text("id:mapping-name", "Replay").unwrap();
+    session.app.press("id:mapping-cancel").unwrap();
+    session.app.press_key(save).unwrap();
+    session.settle();
+    assert!(
+        session
+            .app
+            .screen()
+            .matches("id:mapping-leave-dialog")
+            .unwrap()
+    );
+    session.app.press_key("escape").unwrap();
+    session.app.press_key(save).unwrap();
+    session.settle();
+    assert!(session.app.screen().matches("id:mapping-create").unwrap());
+    let saved = Config::load(&session.path().join("config.json")).unwrap();
+    assert_eq!(saved.custom_mappings[0].name, "Replay");
 }
 
 #[test]
@@ -1030,28 +1213,25 @@ fn compact_and_wide_mapping_output_controls_avoid_overlap_and_remain_tab_reachab
                 session.app.press("id:custom-mappings").unwrap();
                 session.app.press("id:mapping-create").unwrap();
 
-                // Before recording (record mode, keyboard output): no overlap, Tab reaches record + 4 modifiers.
                 assert_output_controls_do_not_overlap(&session, "mapping-record-output", true);
+                assert_output_controls_do_not_overlap(&session, "mapping-output-choice", true);
                 focus.tab_to(&mut session.app, "mapping-record-output", 24);
                 for idx in 0..4 {
                     focus.tab_to(&mut session.app, &format!("output-modifier-{idx}"), 16);
                 }
+                focus.tab_to(&mut session.app, "mapping-cancel", 24);
 
-                // While recording output: cancel button and modifiers do not overlap.
                 session.app.press("id:mapping-record-output").unwrap();
                 session.wait_until(|c, _| c.recording());
                 assert_output_controls_do_not_overlap(&session, "mapping-cancel-output", true);
                 session.app.press("id:mapping-cancel-output").unwrap();
                 session.wait_until(|c, _| !c.recording());
 
-                // Manual selection mode (keyboard output): no overlap, Tab reaches modifiers.
-                session.app.press("id:entry-mode-1").unwrap();
                 assert_output_controls_do_not_overlap(&session, "mapping-output-choice", true);
                 for idx in 0..4 {
                     focus.tab_to(&mut session.app, &format!("output-modifier-{idx}"), 24);
                 }
 
-                // Mouse output hides modifiers cleanly in both modes.
                 session.handle.update(true, |controller, ui| {
                     controller
                         .mapping_command(ui, "select-output", "mouse/0")
@@ -1059,7 +1239,6 @@ fn compact_and_wide_mapping_output_controls_avoid_overlap_and_remain_tab_reachab
                 });
                 session.app.run_for(Duration::ZERO).unwrap();
                 assert_output_controls_do_not_overlap(&session, "mapping-output-choice", false);
-                session.app.press("id:entry-mode-0").unwrap();
                 assert_output_controls_do_not_overlap(&session, "mapping-record-output", false);
             }
         }
@@ -1082,7 +1261,6 @@ fn manual_output_search_matches_key_category_and_combined_category_key_in_both_l
         session.settle();
         session.app.press("id:custom-mappings").unwrap();
         session.app.press("id:mapping-create").unwrap();
-        session.app.press("id:entry-mode-1").unwrap();
 
         let mut selected_values = Vec::new();
         for query in ["F9", combined_f9] {
@@ -1125,7 +1303,7 @@ fn manual_output_search_matches_key_category_and_combined_category_key_in_both_l
             ui.mapping
                 .output_options
                 .iter()
-                .find(|opt| !opt.is_mouse)
+                .find(|opt| !opt.is_mouse())
                 .expect("keyboard option must exist")
                 .label
                 .clone()

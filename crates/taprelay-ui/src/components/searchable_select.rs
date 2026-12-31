@@ -69,6 +69,7 @@ pub struct SearchableSelect {
     options: Reactive<Vec<SearchableOption>>,
     selected: Reactive<Option<SharedString>>,
     placeholder: Reactive<SharedString>,
+    action_label: Option<Reactive<SharedString>>,
     search_placeholder: Reactive<SharedString>,
     empty_message: Reactive<SharedString>,
     accessibility_label: Option<Reactive<SharedString>>,
@@ -91,6 +92,7 @@ impl SearchableSelect {
             options: options.into_collection_reactive(),
             selected: selected.into_reactive(),
             placeholder: Reactive::Static(SharedString::default()),
+            action_label: None,
             search_placeholder: Reactive::Static(SharedString::default()),
             empty_message: Reactive::Static(SharedString::from("No matches")),
             accessibility_label: None,
@@ -107,6 +109,11 @@ impl SearchableSelect {
 
     pub fn placeholder(mut self, placeholder: impl IntoReactive<SharedString>) -> Self {
         self.placeholder = placeholder.into_reactive();
+        self
+    }
+
+    pub fn action_label(mut self, label: impl IntoReactive<SharedString>) -> Self {
+        self.action_label = Some(label.into_reactive());
         self
     }
 
@@ -164,49 +171,56 @@ impl SearchableSelect {
         self.on_change = Some(Rc::new(handler));
         self
     }
-}
 
-impl IntoElement for SearchableSelect {
-    fn into_element(self) -> AnyElement {
-        let options_memo = computed(move || self.options.get());
-        let selected_memo = computed(move || self.selected.get());
-        let placeholder_memo = computed(move || self.placeholder.get());
-        let search_placeholder = self.search_placeholder;
-        let empty_message = self.empty_message;
-        let show_groups = self.show_groups;
-        let menu_width = self.menu_width;
-        let a11y_memo = self
-            .accessibility_label
-            .map(|lbl| computed(move || lbl.get()));
-        let search_a11y_memo = self
-            .search_accessibility_label
-            .map(|lbl| computed(move || lbl.get()))
-            .or(a11y_memo);
-        let on_change = self.on_change;
+    fn action_trigger(label: Memo<SharedString>) -> View {
+        view()
+            .h(rems(2.0))
+            .px(rems(0.625))
+            .gap(rems(0.375))
+            .flex_row()
+            .items_center()
+            .justify_center()
+            .rounded(px(RADIUS_MD_PT))
+            .bg(AdaptiveColor::TRANSPARENT)
+            .cursor_pointer()
+            .select_none()
+            .transition_colors()
+            .duration(|| if reduce_motion() { 0.0_f32 } else { 120.0 })
+            .hover(|s| s.bg(adaptive_color(|p| p.button_hover)))
+            .active(|s| s.bg(adaptive_color(|p| p.button_active)))
+            .expanded(|s| s.bg(adaptive_color(|p| p.button_hover)))
+            .focus_visible(|s| {
+                s.ring(px(2.0))
+                    .ring_color(adaptive_color(|p| p.ring))
+                    .ring_offset(px(1.0))
+                    .ring_offset_color(adaptive_color(|p| p.background))
+            })
+            .disabled_style(|s| s.opacity(0.5))
+            .child(
+                icon(IconName::Keyboard)
+                    .small()
+                    .color(adaptive_color(|p| p.muted_foreground)),
+            )
+            .child(
+                text(label)
+                    .min_w(px(0.0))
+                    .text_size(CONTROL_SMALL)
+                    .line_height(CONTROL_LINE_HEIGHT)
+                    .text_color(adaptive_color(|p| p.foreground))
+                    .truncate(),
+            )
+            .child(
+                chevron_down()
+                    .xsmall()
+                    .color(adaptive_color(|p| p.muted_foreground)),
+            )
+    }
 
-        let items = computed(move || {
-            options_memo
-                .get()
-                .into_iter()
-                .map(|opt| {
-                    let combined = (!opt.category.is_empty())
-                        .then(|| SharedString::from(format!("{} {}", opt.category, opt.label)));
-                    let mut item = SelectItem::new(opt.value, opt.label);
-                    if !opt.category.is_empty() {
-                        let mut keywords = vec![opt.category.clone()];
-                        if let Some(full) = combined {
-                            keywords.push(full);
-                        }
-                        item = item.keywords(keywords);
-                        if show_groups {
-                            item = item.group(opt.category);
-                        }
-                    }
-                    item
-                })
-                .collect::<Vec<_>>()
-        });
-
+    fn selection_trigger(
+        options_memo: Memo<Vec<SearchableOption>>,
+        selected_memo: Memo<Option<SharedString>>,
+        placeholder_memo: Memo<SharedString>,
+    ) -> View {
         let selected_option = computed(move || {
             let current = selected_memo.get()?;
             options_memo
@@ -215,7 +229,7 @@ impl IntoElement for SearchableSelect {
                 .find(|opt| opt.value == current)
         });
 
-        let trigger = view()
+        view()
             .w_full()
             .h(rems(1.875))
             .px(rems(0.625))
@@ -278,7 +292,57 @@ impl IntoElement for SearchableSelect {
                 chevron_down()
                     .xsmall()
                     .color(adaptive_color(|p| p.muted_foreground)),
-            );
+            )
+    }
+}
+
+impl IntoElement for SearchableSelect {
+    fn into_element(self) -> AnyElement {
+        let options_memo = computed(move || self.options.get());
+        let selected_memo = computed(move || self.selected.get());
+        let placeholder_memo = computed(move || self.placeholder.get());
+        let action_label = self.action_label.map(|label| computed(move || label.get()));
+        let search_placeholder = self.search_placeholder;
+        let empty_message = self.empty_message;
+        let show_groups = self.show_groups;
+        let menu_width = self.menu_width;
+        let a11y_memo = self
+            .accessibility_label
+            .map(|lbl| computed(move || lbl.get()))
+            .or(action_label);
+        let search_a11y_memo = self
+            .search_accessibility_label
+            .map(|lbl| computed(move || lbl.get()))
+            .or(a11y_memo);
+        let on_change = self.on_change;
+
+        let items = computed(move || {
+            options_memo
+                .get()
+                .into_iter()
+                .map(|opt| {
+                    let combined = (!opt.category.is_empty())
+                        .then(|| SharedString::from(format!("{} {}", opt.category, opt.label)));
+                    let mut item = SelectItem::new(opt.value, opt.label);
+                    if !opt.category.is_empty() {
+                        let mut keywords = vec![opt.category.clone()];
+                        if let Some(full) = combined {
+                            keywords.push(full);
+                        }
+                        item = item.keywords(keywords);
+                        if show_groups {
+                            item = item.group(opt.category);
+                        }
+                    }
+                    item
+                })
+                .collect::<Vec<_>>()
+        });
+
+        let trigger = match action_label {
+            Some(label) => Self::action_trigger(label),
+            None => Self::selection_trigger(options_memo, selected_memo, placeholder_memo),
+        };
 
         let empty_view = view()
             .w_full()
@@ -399,6 +463,8 @@ impl IntoElement for SearchableSelect {
 
         if let Some(w) = self.width {
             wrapper = wrapper.w(w);
+        } else if action_label.is_some() {
+            wrapper = wrapper.self_center().max_w_full();
         } else {
             wrapper = wrapper.w_full();
         }

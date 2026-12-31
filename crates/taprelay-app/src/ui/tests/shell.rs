@@ -76,6 +76,43 @@ fn open_mapping_editor_with_dirty_name(name: &str, edited: &str) -> TestSession 
 }
 
 #[test]
+fn mapping_header_names_the_editor_and_explains_the_back_button() {
+    let mut session = open_with_config(900., 500., config_with_saved_mapping("Playback"), None);
+    session.app.press("id:0-1").unwrap();
+    session.settle();
+    session.app.press("id:custom-mappings").unwrap();
+    let back = session.handle.read(|c, _| c.tr("common.back"));
+    for (trigger, title) in [
+        ("id:mapping-create", "mappings.new"),
+        ("id:mapping-edit-1", "mappings.edit"),
+    ] {
+        session.app.press(trigger).unwrap();
+        let heading = session
+            .app
+            .screen()
+            .accessibility(Some("id:page-heading-row >> role:header >> nth=0"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(heading.name, session.handle.read(move |c, _| c.tr(title)));
+        let button = session
+            .app
+            .screen()
+            .accessibility(Some("id:mapping-back"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(button.role, Some(AccessibilityRole::Button));
+        assert_eq!(button.name, back);
+        session.app.hover("id:mapping-back").unwrap();
+        session.app.wait(Duration::from_millis(600)).unwrap();
+        assert!(session.app.screen().shows(&back));
+        session.app.press("id:mapping-back").unwrap();
+        session.settle();
+        assert!(!session.app.screen().matches("id:mapping-back").unwrap());
+        assert!(session.app.screen().matches(trigger).unwrap());
+    }
+}
+
+#[test]
 fn escape_only_closes_the_visible_mapping_editor_and_keeps_saved_group_name() {
     let mut session = open();
     session.settle();

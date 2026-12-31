@@ -4,10 +4,10 @@ use nsh_base::button;
 use nsh_core::{Checked, prelude::*};
 
 use crate::{
-    components::button::styled_tooltip,
-    icons::{IconName, icon},
-    theme::{Palette, RADIUS_MD_PT, RADIUS_SM_PT, adaptive_color},
-    typography::{CONTROL_LINE_HEIGHT, CONTROL_SMALL, DESCRIPTION_COMPACT},
+    components::button::{reactive_tooltip, styled_tooltip},
+    icons::{Icon, IconName, icon},
+    theme::{Palette, RADIUS_LG_PT, RADIUS_MD_PT, RADIUS_SM_PT, adaptive_color},
+    typography::{BODY, CONTROL_LINE_HEIGHT, CONTROL_SMALL, DESCRIPTION_COMPACT, TITLE_SMALL},
 };
 
 pub fn keycaps(keys: Vec<String>) -> View {
@@ -113,6 +113,83 @@ fn inline_keycaps(keys: &[String], accent: bool) -> View {
         }))
 }
 
+struct EditorKeycaps {
+    output: bool,
+    primary_icon: Box<dyn Fn() -> Option<Icon>>,
+}
+
+impl EditorKeycaps {
+    fn render(&self, keys: Vec<String>, recording: bool) -> View {
+        let count = keys.len();
+        let compact = count >= 3 || keys.iter().any(|key| key.chars().count() > 8);
+        let gap = if compact { rems(0.25) } else { rems(0.5) };
+        view()
+            .max_w_full()
+            .flex_row()
+            .when(count >= 3, |row| row.flex_wrap())
+            .items_center()
+            .justify_center()
+            .gap(gap)
+            .children(keys.into_iter().enumerate().map(|(index, key)| {
+                let last = index + 1 == count;
+                let accent = last && self.output && !recording;
+                let foreground = if accent {
+                    adaptive_color(|p| p.primary)
+                } else {
+                    adaptive_color(|p| p.foreground)
+                };
+                let cap = view()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .min_w(if compact { rems(2.25) } else { rems(3.25) })
+                    .h(if compact { rems(2.5) } else { rems(3.125) })
+                    .px(if compact { rems(0.5) } else { rems(0.9375) })
+                    .gap(rems(0.375))
+                    .rounded(px(RADIUS_LG_PT))
+                    .border_1()
+                    .border_b(px(4.0))
+                    .border_color(if accent {
+                        adaptive_color(|p| p.primary.opacity(0.52))
+                    } else {
+                        adaptive_color(Palette::keycap_border)
+                    })
+                    .bg(if accent {
+                        adaptive_color(Palette::selected_tint_bg)
+                    } else {
+                        adaptive_color(Palette::keycap_bg)
+                    })
+                    .when(last && !recording, |cap| {
+                        if let Some(glyph) = (self.primary_icon)() {
+                            cap.child(glyph.small().color(foreground))
+                        } else {
+                            cap
+                        }
+                    })
+                    .child(
+                        text(key)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(if compact { BODY } else { TITLE_SMALL })
+                            .text_color(foreground)
+                            .truncate(),
+                    );
+                view()
+                    .flex_row()
+                    .items_center()
+                    .max_w_full()
+                    .gap(gap)
+                    .when(index > 0, |group| {
+                        group.child(
+                            icon(IconName::Plus)
+                                .xsmall()
+                                .color(adaptive_color(|p| p.muted_foreground)),
+                        )
+                    })
+                    .child(cap)
+            }))
+    }
+}
+
 type KeyHandler = Rc<dyn Fn(&KeyEvent)>;
 type CancelLayoutHandler = Rc<dyn Fn(Option<Bounds<Points>>)>;
 
@@ -121,6 +198,7 @@ const KEY_INSET: Rems = rems(0.5);
 pub struct CaptureButton {
     label: Reactive<SharedString>,
     keys: Option<Rc<dyn Fn() -> Vec<String>>>,
+    editor: Option<EditorKeycaps>,
     recording: Reactive<bool>,
     empty: Reactive<bool>,
     compact_add: Reactive<bool>,
@@ -155,6 +233,7 @@ impl CaptureButton {
         Self {
             label: label.into_reactive(),
             keys: None,
+            editor: None,
             recording: Reactive::Static(false),
             empty: Reactive::Static(false),
             compact_add: Reactive::Static(false),
@@ -183,6 +262,18 @@ impl CaptureButton {
 
     pub fn keys(mut self, keys: impl Fn() -> Vec<String> + 'static) -> Self {
         self.keys = Some(Rc::new(keys));
+        self
+    }
+
+    pub fn editor_keycaps(
+        mut self,
+        output: bool,
+        primary_icon: impl Fn() -> Option<Icon> + 'static,
+    ) -> Self {
+        self.editor = Some(EditorKeycaps {
+            output,
+            primary_icon: Box::new(primary_icon),
+        });
         self
     }
 
@@ -306,9 +397,14 @@ impl IntoElement for CaptureButton {
     fn into_element(self) -> AnyElement {
         let label = computed(move || self.label.get());
         let recording = computed(move || self.recording.get());
+        let editor = self.editor;
+        let is_editor = editor.is_some();
         let empty = computed(move || self.empty.get());
         let compact_add = computed(move || self.compact_add.get());
-        let add_icon = computed(move || empty.get() && !recording.get() && compact_add.get());
+        let add_icon =
+            computed(move || !is_editor && empty.get() && !recording.get() && compact_add.get());
+        let prompt =
+            computed(move || is_editor && empty.get() && !compact_add.get() && !recording.get());
         let muted = computed(move || self.muted.get());
         let disabled = computed(move || self.disabled.get());
         let clearable = computed(move || self.clearable.get());
@@ -341,7 +437,7 @@ impl IntoElement for CaptureButton {
         let pill_fg = move || {
             if recording.get() {
                 adaptive_color(|p| p.primary)
-            } else if empty.get() {
+            } else if empty.get() && !is_editor {
                 adaptive_color(|p| p.muted_foreground)
             } else {
                 adaptive_color(|p| p.foreground)
@@ -391,7 +487,11 @@ impl IntoElement for CaptureButton {
         let mut main_btn = button()
             .max_w_full()
             .min_h(move || {
-                if empty.get() && !recording.get() {
+                if is_editor && (!empty.get() || prompt.get()) {
+                    rems(3.5)
+                } else if is_editor {
+                    rems(2.0)
+                } else if empty.get() && !recording.get() {
                     rems(1.75)
                 } else {
                     rems(1.875)
@@ -413,7 +513,7 @@ impl IntoElement for CaptureButton {
             .bg(move || {
                 if recording.get() {
                     adaptive_color(Palette::selected_tint_bg)
-                } else if empty.get() {
+                } else if is_editor || empty.get() {
                     AdaptiveColor::TRANSPARENT
                 } else {
                     adaptive_color(|p| p.muted)
@@ -423,6 +523,8 @@ impl IntoElement for CaptureButton {
             .border_color(move || {
                 if recording.get() {
                     adaptive_color(|p| p.primary)
+                } else if is_editor {
+                    AdaptiveColor::TRANSPARENT
                 } else if empty.get() {
                     adaptive_color(Palette::divider)
                 } else {
@@ -470,13 +572,13 @@ impl IntoElement for CaptureButton {
                 }
             })
             .transition_colors()
-            .duration(120.0)
+            .duration(|| if reduce_motion() { 0.0_f32 } else { 120.0 })
             .hover(move |s| {
                 s.opacity(1.0)
                     .bg(move || {
                         if recording.get() {
                             adaptive_color(Palette::selected_tint_hover_bg)
-                        } else if empty.get() {
+                        } else if is_editor || empty.get() {
                             adaptive_color(Palette::row_hover_bg)
                         } else {
                             adaptive_color(|p| p.secondary)
@@ -494,7 +596,7 @@ impl IntoElement for CaptureButton {
                 s.opacity(1.0).bg(move || {
                     if recording.get() {
                         adaptive_color(Palette::selected_tint_active_bg)
-                    } else if empty.get() {
+                    } else if is_editor || empty.get() {
                         adaptive_color(Palette::row_active_bg)
                     } else {
                         adaptive_color(|p| p.secondary_active)
@@ -514,7 +616,23 @@ impl IntoElement for CaptureButton {
                 }
                 let keys = key_labels.get();
                 if keys.is_empty() {
-                    if empty.get() && !is_rec {
+                    if prompt.get() {
+                        view()
+                            .flex_row()
+                            .items_center()
+                            .justify_center()
+                            .min_w(rems(8.0))
+                            .h(rems(2.875))
+                            .px(rems(0.875))
+                            .gap(rems(0.5))
+                            .rounded(px(RADIUS_LG_PT))
+                            .border_1()
+                            .border_dashed()
+                            .border_color(adaptive_color(|p| p.input))
+                            .child(icon(IconName::Keyboard).small().color(pill_fg))
+                            .child(text(label).text_size(CONTROL_SMALL).text_color(pill_fg))
+                            .into_element()
+                    } else if empty.get() && !is_rec {
                         view()
                             .flex_row()
                             .items_center()
@@ -538,12 +656,19 @@ impl IntoElement for CaptureButton {
                             .truncate()
                             .into_element()
                     }
+                } else if let Some(style) = &editor {
+                    style.render(keys, is_rec).into_element()
                 } else {
                     inline_keycaps(&keys, is_rec).into_element()
                 }
             }));
 
         main_btn = main_btn.element_ref(&main_ref);
+        if is_editor && let Some(action) = a11y_label {
+            main_btn = main_btn.tooltip(
+                reactive_tooltip(action).disabled(move || !is_saved.get() || disabled.get()),
+            );
+        }
         if let Some(id) = self.test_id {
             main_btn = main_btn.test_id(&id);
         }

@@ -651,6 +651,10 @@ impl UiContext {
                 {
                     let target = if plan.ui.mapping.conflict_slot.is_some() {
                         "mapping-conflict"
+                    } else if plan.ui.mapping.inputs.is_empty() {
+                        "mapping-add-input"
+                    } else if plan.ui.mapping.selected_output.value.is_empty() {
+                        "mapping-record-output"
                     } else {
                         "mapping-name-input"
                     };
@@ -731,14 +735,6 @@ impl UiContext {
         };
 
         self.apply_sync(plan);
-    }
-
-    pub fn set_mapping_entry_mode(&self, mode: i32) {
-        let mut ui = self.ui.get_untracked();
-        if ui.mapping.entry_mode != mode {
-            ui.mapping.entry_mode = mode;
-            self.ui.set(ui);
-        }
     }
 
     pub fn set_mapping_modifier(&self, index: usize, checked: bool) {
@@ -1077,10 +1073,10 @@ impl UiContext {
                     format!("mapping-edit-{}", draft.mapping.id)
                 };
                 state.mapping_editor_focus = Some(EditorFocus::new(trigger));
-                let target = if ui.mapping.new_mapping {
+                let target = if ui.mapping.inputs.is_empty() {
                     "mapping-add-input"
                 } else {
-                    "mapping-name-input"
+                    "mapping-input-0"
                 };
                 focus_targets.push(target.to_owned());
             }

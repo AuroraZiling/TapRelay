@@ -257,15 +257,13 @@ fn tab_and_reverse_tab_reveal_controls_in_compact_scroll_regions() {
 }
 
 #[test]
-fn mapping_editor_reveals_manual_controls_and_keeps_escape_available_as_output() {
+fn mapping_output_picker_is_tab_reachable_and_keeps_escape_available_as_output() {
     let mut session = open();
     let tracker = attach_observer(&mut session);
     session.app.press("id:0-1").unwrap();
     session.settle();
     session.app.press("id:custom-mappings").unwrap();
     session.app.press("id:mapping-create").unwrap();
-    session.app.press("id:entry-mode-1").unwrap();
-
     let output_combobox = session
         .app
         .screen()

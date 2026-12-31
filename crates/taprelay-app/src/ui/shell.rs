@@ -594,6 +594,7 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
         let ctx = ctx.clone();
         untracked(move || {
             let page_idx = (current.page.clamp(0, 4)) as usize;
+            let editing_mapping = current.page == 1 && current.mapping_editor;
             let mut heading_content = view()
                 .flex_1()
                 .min_w(px(0.0))
@@ -601,17 +602,33 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
                 .flex_row()
                 .items_center()
                 .gap(rems(0.75))
-                .pl(rems(1.5))
+                .pl(rems(if editing_mapping { 1.0 } else { 1.5 }))
                 .when(cfg!(not(windows)), |v| v.pr(rems(1.5)))
                 .window_drag(true);
 
             let mut crumbs = vec![ctx.tr(TITLES[page_idx])];
-            if current.page == 1 && current.mapping_editor {
+            if editing_mapping {
+                let ctx_back = ctx.clone();
+                let back_label = SharedString::from(ctx.tr("common.back"));
+                let back = Button::ghost()
+                    .small()
+                    .test_id("mapping-back")
+                    .tooltip(back_label.clone())
+                    .accessibility_label(back_label)
+                    .disabled(mapping_saving)
+                    .child(
+                        icon(IconName::ArrowRight)
+                            .rotate(deg(180.0))
+                            .color(adaptive_color(|p| p.muted_foreground)),
+                    )
+                    .on_press(move || ctx_back.dispatch(UiCommand::Mapping("back", String::new())));
+                heading_content =
+                    heading_content.child(view().flex_shrink(0.0).window_drag(false).child(back));
                 crumbs.push(ctx.tr("mappings.title"));
                 crumbs.push(ctx.tr(if current.mapping_new {
-                    "common.new"
+                    "mappings.new"
                 } else {
-                    "common.edit"
+                    "mappings.edit"
                 }));
             }
 
@@ -676,77 +693,59 @@ fn render_page_header(ctx: &UiContext) -> AnyElement {
             let mut actions: Vec<AnyElement> = Vec::new();
             let mut action_divider_inside = false;
             match current.page {
-                1 => {
-                    if current.mapping_editor {
-                        let ctx_back = ctx.clone();
-                        let back_label = SharedString::from(ctx.tr("common.back"));
-                        actions.push(
-                            Button::secondary()
+                1 if !current.mapping_editor => {
+                    action_divider_inside = true;
+                    let ctx = ctx.clone();
+                    actions.push(
+                        when(mapping_open, move || {
+                            let create_ref = element_ref();
+                            ctx.register_element("mapping-create", create_ref);
+                            let ctx_create = ctx.clone();
+                            let ctx_focus = ctx.clone();
+                            let new_label = SharedString::from(ctx.tr("common.new"));
+                            let create_btn = Button::secondary()
                                 .small()
-                                .test_id("mapping-back")
-                                .label(back_label.clone())
-                                .accessibility_label(back_label)
-                                .disabled(mapping_saving)
-                                .on_press(move || {
-                                    ctx_back.dispatch(UiCommand::Mapping("back", String::new()))
-                                })
-                                .into_element(),
-                        );
-                    } else {
-                        action_divider_inside = true;
-                        let ctx = ctx.clone();
-                        actions.push(
-                            when(mapping_open, move || {
-                                let create_ref = element_ref();
-                                ctx.register_element("mapping-create", create_ref);
-                                let ctx_create = ctx.clone();
-                                let ctx_focus = ctx.clone();
-                                let new_label = SharedString::from(ctx.tr("common.new"));
-                                let create_btn = Button::secondary()
-                                    .small()
-                                    .test_id("mapping-create")
-                                    .element_ref(&create_ref)
-                                    .icon(IconName::Plus)
-                                    .icon_scale(0.875)
-                                    .label(new_label.clone())
-                                    .accessibility_label(new_label)
-                                    .disabled(mapping_busy)
-                                    .with_style(move |b| {
-                                        b.on_layout(move |_: &Bounds<Points>| {
-                                            if ctx_focus.take_pending_focus("mapping-create") {
-                                                create_ref.focus();
-                                            }
-                                        })
+                                .test_id("mapping-create")
+                                .element_ref(&create_ref)
+                                .icon(IconName::Plus)
+                                .icon_scale(0.875)
+                                .label(new_label.clone())
+                                .accessibility_label(new_label)
+                                .disabled(mapping_busy)
+                                .with_style(move |b| {
+                                    b.on_layout(move |_: &Bounds<Points>| {
+                                        if ctx_focus.take_pending_focus("mapping-create") {
+                                            create_ref.focus();
+                                        }
                                     })
-                                    .on_press(move || {
-                                        ctx_create
-                                            .dispatch(UiCommand::Mapping("create", String::new()))
-                                    });
-                                #[cfg(windows)]
-                                {
-                                    view()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(rems(0.5))
-                                        .child(create_btn)
-                                        .child(
-                                            view()
-                                                .w(px(1.0))
-                                                .h(rems(0.875))
-                                                .flex_shrink(0.0)
-                                                .ml(rems(0.25))
-                                                .bg(adaptive_color(Palette::divider)),
-                                        )
-                                        .into_element()
-                                }
-                                #[cfg(not(windows))]
-                                {
-                                    create_btn.into_element()
-                                }
-                            })
-                            .into_element(),
-                        );
-                    }
+                                })
+                                .on_press(move || {
+                                    ctx_create.dispatch(UiCommand::Mapping("create", String::new()))
+                                });
+                            #[cfg(windows)]
+                            {
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(rems(0.5))
+                                    .child(create_btn)
+                                    .child(
+                                        view()
+                                            .w(px(1.0))
+                                            .h(rems(0.875))
+                                            .flex_shrink(0.0)
+                                            .ml(rems(0.25))
+                                            .bg(adaptive_color(Palette::divider)),
+                                    )
+                                    .into_element()
+                            }
+                            #[cfg(not(windows))]
+                            {
+                                create_btn.into_element()
+                            }
+                        })
+                        .into_element(),
+                    );
                 }
                 2 => {
                     actions.extend(pages::render_receiver_actions(&ctx));

@@ -5,6 +5,7 @@ pub mod startup;
 pub mod updates;
 
 use crate::config::Geometry;
+use taprelay_core::input::InputCode;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ShortcutItem {
@@ -101,12 +102,24 @@ pub struct MappingRow {
     pub enabled: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct MappingInput {
+    pub keys: Vec<String>,
+    pub primary: InputCode,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MappingOutputOption {
     pub label: String,
     pub value: String,
-    pub is_mouse: bool,
+    pub primary: Option<InputCode>,
     pub category: String,
+}
+
+impl MappingOutputOption {
+    pub fn is_mouse(&self) -> bool {
+        matches!(self.primary, Some(InputCode::Mouse(_)))
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -148,10 +161,9 @@ pub struct Mapping {
     pub busy: bool,
     pub saving: bool,
     pub name: String,
-    pub inputs: Vec<Vec<String>>,
+    pub inputs: Vec<MappingInput>,
     pub output_options: Vec<MappingOutputOption>,
     pub selected_output: MappingOutputOption,
-    pub entry_mode: i32,
     pub ctrl: bool,
     pub shift: bool,
     pub alt: bool,

@@ -1,20 +1,23 @@
 use std::{cell::Cell, rc::Rc};
 
 use crate::presenter::presentation::{ForegroundAppScopeOption, input::modifier_labels};
-use taprelay_core::function::ModifierSet;
+use taprelay_core::{function::ModifierSet, input::InputCode};
 use taprelay_ui::{
-    ActionAlert, Button, CaptureButton, Card, IconName, PageScroll, RADIUS_LG_PT, RADIUS_MD_PT,
-    RADIUS_SM_PT, SearchableOption, SearchableSelect, adaptive_color, chevron_down,
-    current_palette, icon, keycaps,
-    nsh_base::{MenuPresentation, checkbox, input, menu, menu_item},
-    nsh_core::{FadingEdge, prelude::*},
-    typography::{BODY_SMALL, CONTROL, CONTROL_LINE_HEIGHT, CONTROL_SMALL},
+    ActionAlert, Button, CaptureButton, Card, IconName, PageScroll, Palette, RADIUS_LG_PT,
+    RADIUS_SM_PT, SearchableOption, SearchableSelect, adaptive_color, checkbox_row, chevron_down,
+    icon,
+    nsh_base::{MenuPresentation, menu, menu_item},
+    nsh_core::{FadingEdge, geometry::relative, prelude::*},
+    text_field,
+    typography::{BODY_SMALL, CONTROL_LINE_HEIGHT, CONTROL_SMALL, DESCRIPTION_COMPACT},
 };
 
 use crate::ui::{
     context::{UiCommand, UiContext},
     pages::bindings::clip_bounds_to_viewport,
 };
+
+type ScrollViewport = Rc<Cell<Option<Bounds<Points>>>>;
 
 pub fn render_mapping_editor(ctx: &UiContext) -> AnyElement {
     let ui = ctx.ui;
@@ -24,7 +27,7 @@ pub fn render_mapping_editor(ctx: &UiContext) -> AnyElement {
         computed(move || ui.with(|p| p.mapping.busy || p.mapping.saving) || recording_any.get());
 
     let scroll_ref = element_ref();
-    let scroll_viewport: Rc<Cell<Option<Bounds<Points>>>> = Rc::new(Cell::new(None));
+    let scroll_viewport: ScrollViewport = Rc::new(Cell::new(None));
     {
         let viewport = scroll_viewport.clone();
         nsh_core::element::watch_measure(
@@ -35,29 +38,8 @@ pub fn render_mapping_editor(ctx: &UiContext) -> AnyElement {
         );
     }
 
-    let has_preview = computed(move || {
-        ui.with(|p| {
-            let m = &p.mapping;
-            !m.inputs.is_empty()
-                || !m.selected_output.value.is_empty()
-                || m.capture_slot == 2
-                || m.ctrl
-                || m.shift
-                || m.alt
-                || m.meta
-        })
-    });
-    let preview_ctx = ctx.clone();
-    let left_column = render_left_column(ctx, busy, scroll_viewport.clone());
-    let right_column = render_right_column(ctx, busy, scroll_viewport);
-
-    let columns = view()
-        .w_full()
-        .flex_row()
-        .items_start()
-        .gap(rems(1.5))
-        .child(left_column)
-        .child(right_column);
+    let card = render_mapping_card(ctx, busy, scroll_viewport);
+    let settings = render_settings(ctx, busy);
 
     let capture_error = computed(move || ui.with(|p| p.mapping.capture_error.clone()));
     let has_capture_error = computed(move || !capture_error.with(String::is_empty));
@@ -70,41 +52,49 @@ pub fn render_mapping_editor(ctx: &UiContext) -> AnyElement {
 
     let ctx_conflict_lbl = ctx.clone();
     let ctx_conflict_press = ctx.clone();
-    let feedback = view()
-        .flex_1()
-        .min_w(px(0.0))
-        .gap(rems(0.5))
-        .child(when(has_capture_error, move || {
-            ActionAlert::error(move || SharedString::from(capture_error.get()))
-                .test_id("mapping-capture-error")
-        }))
-        .child(when(has_form_error, move || {
-            ActionAlert::error(move || SharedString::from(form_error.get()))
-                .test_id("mapping-form-error")
-        }))
-        .child(when(has_conflict, move || {
-            ActionAlert::error(move || SharedString::from(input_error.get()))
-                .test_id("mapping-input-error")
-        }));
-
     let retry_ref = element_ref();
     ctx.register_element("mapping-conflict", retry_ref);
-    let retry = when(has_conflict, move || {
+    let conflict = when(has_conflict, move || {
         let ctx_lbl = ctx_conflict_lbl.clone();
         let ctx_press = ctx_conflict_press.clone();
         let label = computed(move || SharedString::from(ctx_lbl.tr("mappings.record_again")));
-        Button::secondary()
-            .test_id("mapping-conflict")
-            .element_ref(&retry_ref)
-            .label(label)
-            .optional_accessibility_label(move || Some(label.get()))
-            .disabled(busy)
-            .on_press(move || {
-                if let Some(slot) = conflict_slot.get_untracked() {
-                    ctx_press.dispatch(UiCommand::Mapping("capture-input", slot.to_string()));
-                }
-            })
+        view()
+            .w_full()
+            .flex_row()
+            .items_center()
+            .gap(rems(0.75))
+            .child(
+                view().flex_1().min_w(px(0.0)).child(
+                    ActionAlert::error(move || SharedString::from(input_error.get()))
+                        .test_id("mapping-input-error"),
+                ),
+            )
+            .child(
+                Button::secondary()
+                    .test_id("mapping-conflict")
+                    .element_ref(&retry_ref)
+                    .label(label)
+                    .optional_accessibility_label(move || Some(label.get()))
+                    .disabled(busy)
+                    .on_press(move || {
+                        if let Some(slot) = conflict_slot.get_untracked() {
+                            ctx_press
+                                .dispatch(UiCommand::Mapping("capture-input", slot.to_string()));
+                        }
+                    }),
+            )
     });
+
+    let ctx_cancel_lbl = ctx.clone();
+    let ctx_cancel = ctx.clone();
+    let cancel_label = computed(move || SharedString::from(ctx_cancel_lbl.tr("common.cancel")));
+    let cancel_btn = Button::secondary()
+        .test_id("mapping-cancel")
+        .label(cancel_label)
+        .optional_accessibility_label(move || Some(cancel_label.get()))
+        .disabled(busy)
+        .on_press(move || ctx_cancel.dispatch(UiCommand::Mapping("back", String::new())))
+        .with_style(|b| b.min_w(rems(4.75)));
 
     let ctx_save_lbl = ctx.clone();
     let save_label = computed(move || {
@@ -115,6 +105,27 @@ pub fn render_mapping_editor(ctx: &UiContext) -> AnyElement {
         }))
     });
     let ctx_save = ctx.clone();
+    let ctx_shortcut = ctx.clone();
+    let dialog = ctx.active_dialog;
+    let save_shortcut = when(
+        move || !busy.get() && dialog.get() == 0,
+        move || {
+            let ctx = ctx_shortcut.clone();
+            on_key_with(
+                if cfg!(target_os = "macos") {
+                    "cmd+s"
+                } else {
+                    "ctrl+s"
+                },
+                KeyOptions {
+                    when: nsh_core::keymap::When::Always,
+                    ..KeyOptions::default()
+                },
+                move |_| ctx.dispatch(UiCommand::Mapping("save", String::new())),
+            );
+            view().hidden()
+        },
+    );
     let save_btn = Button::primary()
         .test_id("mapping-save")
         .icon(IconName::Save)
@@ -131,18 +142,27 @@ pub fn render_mapping_editor(ctx: &UiContext) -> AnyElement {
         .justify_end()
         .items_center()
         .px(rems(1.5))
-        .pb(rems(1.25))
+        .pb(rems(1.0))
         .gap(rems(0.75))
         .flex_shrink_0()
-        .child(feedback)
-        .child(retry)
+        .child(save_shortcut)
+        .child(
+            view()
+                .flex_1()
+                .min_w(px(0.0))
+                .child(when(has_form_error, move || {
+                    ActionAlert::error(move || SharedString::from(form_error.get()))
+                        .test_id("mapping-form-error")
+                })),
+        )
+        .child(cancel_btn)
         .child(save_btn);
 
     view()
         .flex_1()
         .w_full()
         .min_h(px(0.0))
-        .gap(rems(1.0))
+        .gap(rems(0.5))
         .child(
             PageScroll::new()
                 .padding(px(0.0))
@@ -157,152 +177,180 @@ pub fn render_mapping_editor(ctx: &UiContext) -> AnyElement {
                     view()
                         .w_full()
                         .px(rems(1.5))
-                        .py(rems(1.25))
+                        .pt(rems(1.25))
+                        .pb(rems(0.5))
                         .gap(rems(1.0))
-                        .child(when(has_preview, move || render_preview(&preview_ctx)))
-                        .child(columns),
+                        .child(card)
+                        .child(when(has_capture_error, move || {
+                            ActionAlert::error(move || SharedString::from(capture_error.get()))
+                                .test_id("mapping-capture-error")
+                        }))
+                        .child(conflict)
+                        .child(settings),
                 ),
         )
         .child(footer)
         .into_element()
 }
 
-fn render_preview(ctx: &UiContext) -> Card {
-    let ui = ctx.ui;
-    let ctx_input = ctx.clone();
-    let ctx_output = ctx.clone();
-    let inputs = computed(move || ui.with(|p| p.mapping.inputs.clone()));
-    let output = computed(move || {
-        ui.with(|p| {
-            let mapping = &p.mapping;
-            let mut keys = if mapping.selected_output.is_mouse {
-                Vec::new()
-            } else {
-                modifier_labels(ModifierSet {
-                    ctrl: mapping.ctrl,
-                    shift: mapping.shift,
-                    alt: mapping.alt,
-                    win: mapping.meta,
-                })
-            };
-            if !mapping.selected_output.value.is_empty() {
-                keys.push(mapping.selected_output.label.clone());
-            }
-            keys
-        })
-    });
-    let recording_output = computed(move || ui.with(|p| p.mapping.capture_slot == 2));
-    let capture_text = computed(move || ui.with(|p| p.mapping.capture_text.clone()));
-    let input_preview = view()
-        .test_id("mapping-input-preview")
-        .w_full()
-        .items_end()
-        .child(dynamic(move || {
-            let inputs = inputs.get();
-            if inputs.is_empty() {
-                super::caption(SharedString::from(ctx_input.tr("mappings.input"))).into_element()
-            } else {
-                super::input_keys(inputs).items_end().into_element()
-            }
-        }));
-    let output_preview = view()
-        .test_id("mapping-output-preview")
-        .w_full()
-        .items_start()
-        .child(dynamic(move || {
-            if recording_output.get() {
-                let preview = ui.with(|u| u.capture_keys.clone());
-                if !preview.is_empty() {
-                    return keycaps(preview).into_element();
-                }
-                return field_title(SharedString::from(capture_text.get())).into_element();
-            }
-            let keys = output.get();
-            if keys.is_empty() {
-                super::caption(SharedString::from(ctx_output.tr("mappings.output"))).into_element()
-            } else {
-                keycaps(keys).into_element()
-            }
-        }));
+fn render_mapping_card(ctx: &UiContext, busy: Memo<bool>, viewport: ScrollViewport) -> Card {
+    let column = |id: &'static str, glyph, title: &'static str| {
+        let ctx = ctx.clone();
+        view()
+            .test_id(id)
+            .flex_1()
+            .min_w(px(0.0))
+            .items_center()
+            .gap(rems(0.75))
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap(rems(0.5))
+                    .child(
+                        icon(glyph)
+                            .small()
+                            .color(adaptive_color(|p| p.muted_foreground)),
+                    )
+                    .child(
+                        text(move || SharedString::from(ctx.tr(title)))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(BODY_SMALL)
+                            .text_color(adaptive_color(|p| p.foreground)),
+                    ),
+            )
+    };
+    let input = column("mapping-input-column", IconName::Monitor, "mappings.input")
+        .child(render_input_shortcuts(ctx, busy, viewport.clone()));
+    let output = column("mapping-output-column", IconName::Tablet, "mappings.output").child(
+        view()
+            .test_id("mapping-output-controls")
+            .w_full()
+            .flex_grow(1.0)
+            .items_center()
+            .gap(rems(0.75))
+            .child(
+                view()
+                    .test_id("mapping-output-preview")
+                    .w_full()
+                    .flex_grow(1.0)
+                    .justify_center()
+                    .items_center()
+                    .child(render_capture(ctx, CaptureSlot::Output, busy, viewport)),
+            )
+            .child(render_output_searchable_select(ctx, busy)),
+    );
+    let line = || {
+        view()
+            .w(px(1.0))
+            .flex_1()
+            .bg(adaptive_color(Palette::divider))
+    };
+    let arrow = view()
+        .items_center()
+        .gap(rems(0.875))
+        .child(line())
+        .child(
+            icon(IconName::ArrowRight)
+                .size(rems(1.5))
+                .color(adaptive_color(|p| p.primary)),
+        )
+        .child(line());
 
-    Card::new().padding(rems(1.0)).child(
-        super::key_flow(input_preview, output_preview)
-            .test_id("mapping-output-preview-text")
-            .role(AccessibilityRole::Status),
+    Card::new().always_bordered(true).padding(rems(1.0)).child(
+        view()
+            .w_full()
+            .min_h(rems(9.5))
+            .flex_row()
+            .items_stretch()
+            .gap(rems(0.75))
+            .child(input)
+            .child(arrow)
+            .child(output),
     )
 }
 
-fn render_left_column(
-    ctx: &UiContext,
-    busy: Memo<bool>,
-    scroll_viewport: Rc<Cell<Option<Bounds<Points>>>>,
-) -> AnyElement {
+fn render_settings(ctx: &UiContext, busy: Memo<bool>) -> View {
     let ui = ctx.ui;
-
+    let show_modifiers = computed(move || ui.with(|p| !p.mapping.selected_output.is_mouse()));
+    let ctx_mods = ctx.clone();
+    let ctx_optional = ctx.clone();
     let name_ref = element_ref();
     ctx.register_element("mapping-name-input", name_ref);
     ctx.register_element("mapping-name", name_ref);
 
     let draft_name = computed(move || ui.with(|p| p.mapping.name.clone()));
-    let ctx_desc_lbl = ctx.clone();
     let ctx_input_a11y = ctx.clone();
     let ctx_placeholder = ctx.clone();
     let ctx_change = ctx.clone();
-    let name_input = input()
+    let name_input = text_field()
         .element_ref(&name_ref)
         .test_id("mapping-name")
         .value(move || draft_name.get())
         .placeholder(move || ctx_placeholder.tr("mappings.name_example"))
-        .placeholder_color(move || current_palette().muted_foreground)
-        .caret_color(move || current_palette().primary)
-        .selection_color(move || current_palette().selection)
         .label(move || SharedString::from(ctx_input_a11y.tr("common.description")))
         .disabled(busy)
         .on_change(move |val: &str| {
             ctx_change.dispatch(UiCommand::SetMappingDraftName(val.to_owned()));
-        })
-        .w_full()
-        .h(rems(2.0))
-        .px(rems(0.625))
-        .rounded(px(RADIUS_MD_PT))
-        .bg(adaptive_color(|p| p.group_box))
-        .text_size(CONTROL_SMALL)
-        .text_color(adaptive_color(|p| p.foreground))
-        .border_1()
-        .border_color(adaptive_color(|p| p.input))
-        .focus(|s| {
-            s.border_color(adaptive_color(|p| p.ring))
-                .ring(px(2.0))
-                .ring_color(adaptive_color(|p| p.ring))
-        })
-        .disabled_style(|s| s.opacity(0.5));
-
-    let name_field = field_block(
-        move || SharedString::from(ctx_desc_lbl.tr("common.description")),
-        name_input,
-    );
-
-    let ctx_scope_title = ctx.clone();
-    let scope_field = field_block(
-        move || SharedString::from(ctx_scope_title.tr("common.effective_scope")),
-        render_scope_dropdown(ctx, busy),
-    );
-
-    let ctx_input_title = ctx.clone();
-    let input_field = field_block(
-        move || SharedString::from(ctx_input_title.tr("mappings.input")),
-        render_input_shortcuts(ctx, busy, scroll_viewport),
-    );
+        });
 
     view()
-        .test_id("mapping-input-column")
+        .w_full()
+        .child(when(show_modifiers, move || {
+            setting_row(
+                setting_label(&ctx_mods, IconName::Keyboard, "mappings.modifiers"),
+                render_output_modifiers(&ctx_mods, busy),
+            )
+            .border_b(px(1.0))
+            .border_color(adaptive_color(Palette::divider))
+        }))
+        .child(
+            setting_row(
+                setting_label(ctx, IconName::AppWindow, "common.effective_scope"),
+                render_scope_dropdown(ctx, busy),
+            )
+            .border_b(px(1.0))
+            .border_color(adaptive_color(Palette::divider)),
+        )
+        .child(setting_row(
+            setting_label(ctx, IconName::FileText, "common.description").child(
+                text(move || SharedString::from(ctx_optional.tr("mappings.optional")))
+                    .text_size(DESCRIPTION_COMPACT)
+                    .text_color(adaptive_color(|p| p.muted_foreground)),
+            ),
+            name_input,
+        ))
+}
+
+fn setting_label(ctx: &UiContext, glyph: IconName, title: &'static str) -> View {
+    let ctx = ctx.clone();
+    view()
+        .flex_row()
         .flex_1()
-        .min_w(px(0.0))
+        .items_center()
+        .gap(rems(0.625))
+        .child(
+            icon(glyph)
+                .small()
+                .color(adaptive_color(|p| p.muted_foreground)),
+        )
+        .child(
+            text(move || SharedString::from(ctx.tr(title)))
+                .text_size(BODY_SMALL)
+                .text_color(adaptive_color(|p| p.foreground)),
+        )
+}
+
+fn setting_row(label: View, control: impl IntoElement) -> View {
+    view()
+        .w_full()
+        .flex_row()
+        .items_center()
         .gap(rems(1.0))
-        .child(input_field)
-        .child(scope_field)
-        .child(name_field)
-        .into_element()
+        .py(rems(0.75))
+        .px(rems(0.25))
+        .child(label)
+        .child(view().w(relative(0.61)).child(control))
 }
 
 fn render_scope_dropdown(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
@@ -311,16 +359,31 @@ fn render_scope_dropdown(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
     let scopes_memo = computed(move || ui.with(|p| p.mapping.scopes.clone()));
 
     let ctx_a11y = ctx.clone();
-    let trigger = Button::secondary()
+    let trigger = Button::ghost()
         .test_id("mapping-scope-choice")
         .full_width()
         .justify_between()
+        .with_style(|b| {
+            b.bg(|| adaptive_color(|p| p.group_box))
+                .border_1()
+                .border_color(adaptive_color(|p| p.input))
+        })
         .disabled(busy)
         .optional_accessibility_label(move || {
             Some(SharedString::from(
                 ctx_a11y.tr_object("a11y.scope", &scope_label.get()),
             ))
         })
+        .child(dynamic(move || {
+            let all = scopes_memo.with(|items| items.first().is_some_and(|opt| opt.checked));
+            icon(if all {
+                IconName::Globe
+            } else {
+                IconName::Folder
+            })
+            .small()
+            .color(adaptive_color(|p| p.muted_foreground))
+        }))
         .child(
             text(move || SharedString::from(scope_label.get()))
                 .flex_1()
@@ -406,450 +469,277 @@ fn render_scope_dropdown(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
         .into_element()
 }
 
-fn render_input_shortcuts(
-    ctx: &UiContext,
-    busy: Memo<bool>,
-    scroll_viewport: Rc<Cell<Option<Bounds<Points>>>>,
-) -> AnyElement {
+fn render_input_shortcuts(ctx: &UiContext, busy: Memo<bool>, viewport: ScrollViewport) -> View {
     let ui = ctx.ui;
-    let inputs = computed(move || ui.with(|p| p.mapping.inputs.clone()));
-    let inputs_len = computed(move || inputs.with(Vec::len));
-    let capture_slot = computed(move || ui.with(|p| p.mapping.capture_slot));
-    let capture_text = computed(move || ui.with(|p| p.mapping.capture_text.clone()));
-
-    let has_slot_0 = computed(move || inputs_len.get() >= 1);
-    let has_slot_1 = computed(move || inputs_len.get() >= 2);
-    let show_add = computed(move || inputs_len.get() < 2);
-
-    let ctx_s0 = ctx.clone();
-    let viewport_s0 = scroll_viewport.clone();
-    let slot_0 = when(has_slot_0, move || {
-        render_mapping_input_chip(
-            &ctx_s0,
-            0,
-            inputs,
-            busy,
-            capture_slot,
-            capture_text,
-            viewport_s0.clone(),
-        )
-    });
-
-    let ctx_s1 = ctx.clone();
-    let viewport_s1 = scroll_viewport.clone();
-    let slot_1 = when(has_slot_1, move || {
-        render_mapping_input_chip(
-            &ctx_s1,
-            1,
-            inputs,
-            busy,
-            capture_slot,
-            capture_text,
-            viewport_s1.clone(),
-        )
-    });
-
+    let count = computed(move || ui.with(|p| p.mapping.inputs.len()));
+    let show_alternative =
+        computed(move || ui.with(|p| p.mapping.inputs.len() == 2 || p.mapping.capture_slot == 1));
     let add_ref = element_ref();
+    let primary_ref = element_ref();
+    let alternate_ref = element_ref();
     ctx.register_element("mapping-add-input", add_ref);
-    let ctx_add = ctx.clone();
-    let viewport_add = scroll_viewport.clone();
-    let add_chip = when(show_add, move || {
-        let is_recording = computed(move || capture_slot.get() == inputs_len.get() as i32);
-        let ctx_lbl = ctx_add.clone();
-        let display_label = computed(move || {
-            SharedString::from(if is_recording.get() {
-                capture_text.get()
-            } else {
-                ctx_lbl.tr("shortcuts.add")
-            })
-        });
-
-        {
-            let ctx_cleanup = ctx_add.clone();
-            let was_recording = stored(false);
-            effect(move || {
-                let now = is_recording.get();
-                let prev = was_recording.replace(now);
-                if prev && !now && !ctx_cleanup.recording.get_untracked() {
-                    ctx_cleanup.set_cancel_button_layout(None);
-                }
-            });
-        }
-
-        let ctx_a11y = ctx_add.clone();
-        let ctx_cancel_a11y = ctx_add.clone();
-        let ctx_press = ctx_add.clone();
-        let ctx_cancel = ctx_add.clone();
-        let ctx_kd = ctx_add.clone();
-        let ctx_ku = ctx_add.clone();
-        let ctx_layout = ctx_add.clone();
-        let viewport_add_cb = viewport_add.clone();
-        let cancel_tip = SharedString::from(ctx_add.tr("capture.cancel_shortcut"));
-
-        CaptureButton::new(display_label)
-            .keys(move || ui.with(|u| u.capture_keys.clone()))
-            .width(Length::Auto)
-            .recording(is_recording)
-            .empty(move || !is_recording.get())
-            .compact_add(move || inputs_len.get() > 0)
-            .disabled(busy)
-            .clearable(false)
-            .accessibility_label(move || SharedString::from(ctx_a11y.tr("shortcuts.add")))
-            .cancel_accessibility_label(move || {
-                SharedString::from(ctx_cancel_a11y.tr("capture.cancel_shortcut"))
-            })
-            .cancel_tooltip(cancel_tip)
-            .test_id("mapping-add-input")
-            .element_ref(&add_ref)
-            .cancel_test_id("mapping-cancel-capture")
-            .on_press(move || {
-                let slot = inputs_len.get_untracked();
-                ctx_press.dispatch(UiCommand::Mapping("capture-input", slot.to_string()));
-            })
-            .on_cancel(move || {
-                ctx_cancel.dispatch(UiCommand::Mapping("cancel-capture", String::new()));
-            })
-            .on_key_down(move |ev: &KeyEvent| {
-                if is_recording.get_untracked() {
-                    ctx_kd.handle_capture_key(&ev.key, true);
-                }
-            })
-            .on_key_up(move |ev: &KeyEvent| {
-                if is_recording.get_untracked() {
-                    ctx_ku.handle_capture_key(&ev.key, false);
-                }
-            })
-            .on_cancel_layout(move |bounds| {
-                if is_recording.get_untracked() {
-                    ctx_layout.set_cancel_button_layout(
-                        bounds.and_then(|b| clip_bounds_to_viewport(b, viewport_add_cb.get())),
-                    );
-                } else if bounds.is_none() && !ctx_layout.recording.get_untracked() {
-                    ctx_layout.set_cancel_button_layout(None);
-                }
-            })
+    ctx.register_element("mapping-input-0", primary_ref);
+    let previous_count = Cell::new(count.get_untracked());
+    effect(move || {
+        let current = count.get();
+        let target = match (previous_count.replace(current), current) {
+            (1, 2) => alternate_ref,
+            (2, 1) => primary_ref,
+            (1, 0) => add_ref,
+            _ => return,
+        };
+        after_answer(move || target.focus());
     });
-
+    let ctx_primary = ctx.clone();
+    let ctx_alternate = ctx.clone();
+    let ctx_add = ctx.clone();
     let ctx_focus = ctx.clone();
+    let primary_viewport = viewport.clone();
+    let alternate_viewport = viewport.clone();
     view()
-        .flex_row()
-        .flex_wrap()
+        .test_id("mapping-input-preview")
+        .w_full()
+        .flex_grow(1.0)
         .items_center()
-        .gap(rems(0.5))
+        .justify_center()
+        .pb(move || {
+            if count.get() == 0 {
+                rems(2.75)
+            } else {
+                rems(0.0)
+            }
+        })
+        .gap(move || {
+            if show_alternative.get() {
+                rems(0.25)
+            } else {
+                rems(0.75)
+            }
+        })
         .on_layout(move |_: &Bounds<Points>| {
             if ctx_focus.take_pending_focus("mapping-add-input") {
                 add_ref.focus();
+            } else if ctx_focus.take_pending_focus("mapping-input-0") {
+                primary_ref.focus();
             }
         })
-        .child(slot_0)
-        .child(slot_1)
-        .child(add_chip)
-        .into_element()
+        .child(when(
+            move || count.get() > 0,
+            move || {
+                view()
+                    .w_full()
+                    .flex_grow(1.0)
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        render_capture(
+                            &ctx_primary,
+                            CaptureSlot::Input(0),
+                            busy,
+                            primary_viewport.clone(),
+                        )
+                        .element_ref(&primary_ref),
+                    )
+            },
+        ))
+        .child(when(show_alternative, move || {
+            let ctx_or = ctx_alternate.clone();
+            text(move || SharedString::from(ctx_or.tr("mappings.or")))
+                .text_size(DESCRIPTION_COMPACT)
+                .text_color(adaptive_color(|p| p.muted_foreground))
+        }))
+        .child(when(move || count.get() == 2, {
+            let ctx = ctx.clone();
+            move || {
+                render_capture(
+                    &ctx,
+                    CaptureSlot::Input(1),
+                    busy,
+                    alternate_viewport.clone(),
+                )
+                .element_ref(&alternate_ref)
+            }
+        }))
+        .child(when(
+            move || count.get() < 2,
+            move || {
+                view().w_full().items_center().child(render_capture(
+                    &ctx_add,
+                    CaptureSlot::Add(add_ref),
+                    busy,
+                    viewport.clone(),
+                ))
+            },
+        ))
 }
 
-fn render_mapping_input_chip(
+#[derive(Clone, Copy)]
+enum CaptureSlot {
+    Add(ElementRef),
+    Input(usize),
+    Output,
+}
+
+fn render_capture(
     ctx: &UiContext,
-    slot_idx: usize,
-    inputs: Memo<Vec<Vec<String>>>,
+    slot: CaptureSlot,
     busy: Memo<bool>,
-    capture_slot: Memo<i32>,
-    capture_text: Memo<String>,
-    scroll_viewport: Rc<Cell<Option<Bounds<Points>>>>,
-) -> AnyElement {
-    let slot_i32 = slot_idx as i32;
-    let is_recording = computed(move || capture_slot.get() == slot_i32);
-    let keys =
-        computed(move || inputs.with(|list| list.get(slot_idx).cloned().unwrap_or_default()));
-    let saved_text = computed(move || keys.with(|keys| keys.join("+")));
-    let display_label = computed(move || {
-        SharedString::from(if is_recording.get() {
-            capture_text.get()
-        } else {
-            saved_text.get()
+    viewport: ScrollViewport,
+) -> CaptureButton {
+    let ui = ctx.ui;
+    let slot_index = computed(move || match slot {
+        CaptureSlot::Add(_) => ui.with(|p| p.mapping.inputs.len()),
+        CaptureSlot::Input(index) => index,
+        CaptureSlot::Output => 2,
+    });
+    let recording =
+        computed(move || ui.with(|p| p.mapping.capture_slot == slot_index.get() as i32));
+    let is_output = matches!(slot, CaptureSlot::Output);
+    let primary = computed(move || {
+        ui.with(|p| match slot {
+            CaptureSlot::Input(index) => p.mapping.inputs.get(index).map(|input| input.primary),
+            CaptureSlot::Add(_) => None,
+            CaptureSlot::Output => p.mapping.selected_output.primary,
         })
     });
-
-    {
-        let ctx_cleanup = ctx.clone();
-        let was_recording = stored(false);
-        effect(move || {
-            let now = is_recording.get();
-            let prev = was_recording.replace(now);
-            if prev && !now && !ctx_cleanup.recording.get_untracked() {
-                ctx_cleanup.set_cancel_button_layout(None);
+    let keys = computed(move || {
+        ui.with(|p| {
+            let mapping = &p.mapping;
+            match slot {
+                CaptureSlot::Add(_) => Vec::new(),
+                CaptureSlot::Input(index) => mapping
+                    .inputs
+                    .get(index)
+                    .map(|input| input.keys.clone())
+                    .unwrap_or_default(),
+                CaptureSlot::Output if mapping.selected_output.value.is_empty() => Vec::new(),
+                CaptureSlot::Output => {
+                    let mut keys = if mapping.selected_output.is_mouse() {
+                        Vec::new()
+                    } else {
+                        modifier_labels(ModifierSet {
+                            ctrl: mapping.ctrl,
+                            shift: mapping.shift,
+                            alt: mapping.alt,
+                            win: mapping.meta,
+                        })
+                    };
+                    keys.push(mapping.selected_output.label.clone());
+                    keys
+                }
             }
-        });
-    }
+        })
+    });
+    let ctx_action = ctx.clone();
+    let action = computed(move || {
+        SharedString::from(ctx_action.tr(match slot {
+            CaptureSlot::Add(_) if slot_index.get() == 0 => "mappings.record_input",
+            CaptureSlot::Add(_) => "mappings.add_alternative",
+            CaptureSlot::Input(_) => "mappings.record_again",
+            CaptureSlot::Output => "mappings.record_output",
+        }))
+    });
+    let label = computed(move || {
+        if recording.get() {
+            ui.with(|p| SharedString::from(p.mapping.capture_text.clone()))
+        } else if keys.with(Vec::is_empty) {
+            action.get()
+        } else {
+            SharedString::from(keys.with(|keys| keys.join("+")))
+        }
+    });
 
-    let ctx_a11y = ctx.clone();
-    let ctx_rm_a11y = ctx.clone();
     let ctx_cancel_a11y = ctx.clone();
     let ctx_press = ctx.clone();
-    let ctx_clear = ctx.clone();
     let ctx_cancel = ctx.clone();
     let ctx_kd = ctx.clone();
     let ctx_ku = ctx.clone();
     let ctx_layout = ctx.clone();
-    let cancel_tip = SharedString::from(ctx.tr("capture.cancel_shortcut"));
-    let slot_str = slot_idx.to_string();
-    let slot_clear_str = slot_str.clone();
-    let slot_cancel_str = slot_str.clone();
-
-    let ui = ctx.ui;
-    CaptureButton::new(display_label)
+    let button = CaptureButton::new(label)
         .keys(move || {
-            if is_recording.get() {
-                ui.with(|u| u.capture_keys.clone())
+            if recording.get() {
+                ui.with(|p| p.capture_keys.clone())
             } else {
                 keys.get()
             }
         })
+        .editor_keycaps(is_output, move || match primary.get()? {
+            InputCode::Mouse(_) => Some(icon(IconName::Mouse)),
+            InputCode::Key(key @ 0x25..=0x28) => {
+                let angle = (key as f32 - 0x27 as f32) * 90.0;
+                Some(icon(IconName::ArrowRight).rotate(deg(angle)))
+            }
+            _ => None,
+        })
+        .compact_add(move || matches!(slot, CaptureSlot::Add(_)) && slot_index.get() > 0)
         .width(Length::Auto)
-        .recording(is_recording)
-        .empty(false)
+        .recording(recording)
+        .empty(move || !recording.get() && keys.with(Vec::is_empty))
         .disabled(busy)
-        .clearable(true)
-        .accessibility_label(move || {
-            SharedString::from(ctx_a11y.tr_object("a11y.record_shortcut", &saved_text.get()))
-        })
-        .clear_accessibility_label(move || {
-            SharedString::from(ctx_rm_a11y.tr_object("a11y.remove_shortcut", &saved_text.get()))
-        })
+        .accessibility_label(action)
         .cancel_accessibility_label(move || {
             SharedString::from(ctx_cancel_a11y.tr("capture.cancel_shortcut"))
         })
-        .cancel_tooltip(cancel_tip)
-        .test_id(format!("mapping-input-{slot_idx}"))
-        .clear_test_id(format!("mapping-remove-input-{slot_idx}"))
-        .cancel_test_id("mapping-cancel-capture")
-        .on_press(move || {
-            ctx_press.dispatch(UiCommand::Mapping("capture-input", slot_str.clone()));
+        .cancel_tooltip(ctx.tr("capture.cancel_shortcut"))
+        .cancel_test_id(if is_output {
+            "mapping-cancel-output"
+        } else {
+            "mapping-cancel-capture"
         })
-        .on_clear(move || {
-            ctx_clear.dispatch(UiCommand::Mapping("remove-input", slot_clear_str.clone()));
+        .on_press(move || {
+            ctx_press.dispatch(if is_output {
+                UiCommand::Mapping("capture-output", String::new())
+            } else {
+                UiCommand::Mapping("capture-input", slot_index.get_untracked().to_string())
+            });
         })
         .on_cancel(move || {
-            ctx_cancel.dispatch(UiCommand::Mapping(
-                "cancel-capture",
-                slot_cancel_str.clone(),
-            ));
+            ctx_cancel.dispatch(UiCommand::Mapping("cancel-capture", String::new()));
         })
         .on_key_down(move |ev: &KeyEvent| {
-            if is_recording.get_untracked() {
+            if recording.get_untracked() {
                 ctx_kd.handle_capture_key(&ev.key, true);
             }
         })
         .on_key_up(move |ev: &KeyEvent| {
-            if is_recording.get_untracked() {
+            if recording.get_untracked() {
                 ctx_ku.handle_capture_key(&ev.key, false);
             }
         })
         .on_cancel_layout(move |bounds| {
-            if is_recording.get_untracked() {
+            if recording.get_untracked() {
                 ctx_layout.set_cancel_button_layout(
-                    bounds.and_then(|b| clip_bounds_to_viewport(b, scroll_viewport.get())),
+                    bounds.and_then(|b| clip_bounds_to_viewport(b, viewport.get())),
                 );
             } else if bounds.is_none() && !ctx_layout.recording.get_untracked() {
                 ctx_layout.set_cancel_button_layout(None);
             }
-        })
-        .into_element()
-}
-
-fn render_right_column(
-    ctx: &UiContext,
-    busy: Memo<bool>,
-    scroll_viewport: Rc<Cell<Option<Bounds<Points>>>>,
-) -> AnyElement {
-    let ui = ctx.ui;
-    let entry_mode = computed(move || ui.with(|p| p.mapping.entry_mode));
-    let capture_slot = computed(move || ui.with(|p| p.mapping.capture_slot));
-    let is_mouse_output = computed(move || ui.with(|p| p.mapping.selected_output.is_mouse));
-
-    let mode_btn = |mode: i32, key: &'static str, tid: &'static str| {
-        let is_selected = computed(move || entry_mode.get() == mode);
-        let ctx_lbl = ctx.clone();
-        let label = computed(move || SharedString::from(ctx_lbl.tr(key)));
-        let ctx_press = ctx.clone();
-        Button::secondary()
-            .test_id(tid)
-            .label(label)
-            .optional_accessibility_label(move || Some(label.get()))
-            .selected(is_selected)
-            .toggled(move || Some(is_selected.get()))
-            .disabled(busy)
-            .on_press(move || {
-                ctx_press.set_mapping_entry_mode(mode);
-            })
-            .with_style(|b| b.flex_1())
-    };
-
-    let modes_row = view()
-        .w_full()
-        .flex_row()
-        .gap(rems(0.25))
-        .p(rems(0.25))
-        .rounded(px(RADIUS_MD_PT))
-        .bg(adaptive_color(|p| p.group_box))
-        .child(mode_btn(0, "mappings.entry_record", "entry-mode-0"))
-        .child(mode_btn(1, "mappings.entry_manual", "entry-mode-1"));
-
-    let is_record_mode = computed(move || entry_mode.get() == 0);
-    let ctx_rec = ctx.clone();
-    let ctx_manual = ctx.clone();
-    let viewport_rec = scroll_viewport;
-    let output_control = view().flex_1().min_w(rems(12.5)).max_w(rems(20.0)).child(
-        when(is_record_mode, move || {
-            render_output_record_control(&ctx_rec, busy, capture_slot, viewport_rec.clone())
-        })
-        .otherwise(move || render_output_searchable_select(&ctx_manual, busy)),
-    );
-
-    let show_modifiers = computed(move || !is_mouse_output.get());
-    let ctx_mods = ctx.clone();
-    let modifiers = when(show_modifiers, move || {
-        render_output_modifiers(&ctx_mods, busy)
-    });
-
-    let controls_row = view()
-        .test_id("mapping-output-controls")
-        .w_full()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(rems(0.5))
-        .child(output_control)
-        .child(modifiers);
-
-    let ctx_title = ctx.clone();
-    view()
-        .test_id("mapping-output-column")
-        .flex_1()
-        .min_w(px(0.0))
-        .gap(rems(0.5))
-        .child(field_title(move || {
-            SharedString::from(ctx_title.tr("mappings.output"))
-        }))
-        .child(modes_row)
-        .child(controls_row)
-        .into_element()
-}
-
-fn render_output_record_control(
-    ctx: &UiContext,
-    busy: Memo<bool>,
-    capture_slot: Memo<i32>,
-    scroll_viewport: Rc<Cell<Option<Bounds<Points>>>>,
-) -> AnyElement {
-    let recording_output = computed(move || capture_slot.get() == 2);
-    let capture_sink_ref = element_ref();
-    let record_ref = element_ref();
-    let cancel_ref = element_ref();
-
-    // Focus the non-pressable `KeyCapture::All` wrapper while recording so Enter/Space
-    // are captured as shortcut keys rather than activating `"mapping-cancel-output"`.
-    {
-        let was_recording = stored(false);
-        effect(move || {
-            let on = recording_output.get();
-            let prev = was_recording.replace(on);
-            if on {
-                nsh_core::element::suspend_shortcuts();
-                if !prev {
-                    capture_sink_ref.focus();
-                }
-            } else if prev {
-                record_ref.focus();
-            }
         });
+
+    match slot {
+        CaptureSlot::Add(add_ref) => button.test_id("mapping-add-input").element_ref(&add_ref),
+        CaptureSlot::Output => {
+            let record_ref = element_ref();
+            ctx.register_element("mapping-record-output", record_ref);
+            button
+                .test_id("mapping-record-output")
+                .element_ref(&record_ref)
+        }
+        CaptureSlot::Input(index) => {
+            let ctx_remove = ctx.clone();
+            let ctx_label = ctx.clone();
+            button
+                .test_id(format!("mapping-input-{index}"))
+                .clear_test_id(format!("mapping-remove-input-{index}"))
+                .clearable(true)
+                .clear_accessibility_label(move || {
+                    SharedString::from(ctx_label.tr_object("a11y.remove_shortcut", &label.get()))
+                })
+                .on_clear(move || {
+                    ctx_remove.dispatch(UiCommand::Mapping("remove-input", index.to_string()))
+                })
+        }
     }
-
-    let ctx_cancel_branch = ctx.clone();
-    let ctx_record_branch = ctx.clone();
-    let ctx_kd = ctx.clone();
-    let ctx_ku = ctx.clone();
-
-    view()
-        .element_ref(&capture_sink_ref)
-        .focusable(recording_output)
-        .w_full()
-        .capture_keys(move || {
-            if recording_output.get() {
-                KeyCapture::All
-            } else {
-                KeyCapture::None
-            }
-        })
-        .on_key_down(move |ev: &KeyEvent| {
-            if recording_output.get_untracked() {
-                ctx_kd.handle_capture_key(&ev.key, true);
-            }
-        })
-        .on_key_up(move |ev: &KeyEvent| {
-            if recording_output.get_untracked() {
-                ctx_ku.handle_capture_key(&ev.key, false);
-            }
-        })
-        .child(
-            when(recording_output, move || {
-                let ctx_cleanup = ctx_cancel_branch.clone();
-                cleanup(move || {
-                    if recording_output.get_untracked() || !ctx_cleanup.recording.get_untracked() {
-                        ctx_cleanup.set_cancel_button_layout(None);
-                    }
-                });
-
-                let ctx_lbl = ctx_cancel_branch.clone();
-                let cancel_label =
-                    computed(move || SharedString::from(ctx_lbl.tr("capture.cancel_shortcut")));
-                let ctx_press = ctx_cancel_branch.clone();
-                let ctx_layout = ctx_cancel_branch.clone();
-                let viewport_out = scroll_viewport.clone();
-                nsh_core::element::watch_measure(
-                    move || cancel_ref.node(),
-                    move |m: &Measurement, _: Size<Points>| {
-                        if recording_output.get_untracked() {
-                            ctx_layout.set_cancel_button_layout(clip_bounds_to_viewport(
-                                Bounds::new(m.page, m.frame.size),
-                                viewport_out.get(),
-                            ));
-                        }
-                    },
-                );
-
-                view().w_full().child(
-                    Button::secondary()
-                        .element_ref(&cancel_ref)
-                        .test_id("mapping-cancel-output")
-                        .full_width()
-                        .selected(true)
-                        .label(cancel_label)
-                        .optional_accessibility_label(move || Some(cancel_label.get()))
-                        .on_press(move || {
-                            ctx_press.dispatch(UiCommand::Mapping("cancel-capture", String::new()));
-                        })
-                        .with_style(|b| b.focusable(false)),
-                )
-            })
-            .otherwise(move || {
-                let ctx_lbl = ctx_record_branch.clone();
-                let record_label =
-                    computed(move || SharedString::from(ctx_lbl.tr("mappings.record_output")));
-                let ctx_press = ctx_record_branch.clone();
-
-                Button::secondary()
-                    .element_ref(&record_ref)
-                    .test_id("mapping-record-output")
-                    .full_width()
-                    .disabled(busy)
-                    .label(record_label)
-                    .optional_accessibility_label(move || Some(record_label.get()))
-                    .on_press(move || {
-                        ctx_press.dispatch(UiCommand::Mapping("capture-output", String::new()));
-                    })
-            }),
-        )
-        .into_element()
 }
 
 fn render_output_searchable_select(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
@@ -862,7 +752,7 @@ fn render_output_searchable_select(ctx: &UiContext, busy: Memo<bool>) -> AnyElem
                 .map(|opt| {
                     SearchableOption::new(opt.value.clone(), opt.label.clone())
                         .category(opt.category.clone())
-                        .icon(if opt.is_mouse {
+                        .icon(if opt.is_mouse() {
                             IconName::Mouse
                         } else {
                             IconName::Keyboard
@@ -877,20 +767,19 @@ fn render_output_searchable_select(ctx: &UiContext, busy: Memo<bool>) -> AnyElem
                 .then(|| SharedString::from(p.mapping.selected_output.value.clone()))
         })
     });
-    let selected_label = computed(move || ui.with(|p| p.mapping.selected_output.label.clone()));
 
     let ctx_ph = ctx.clone();
     let ctx_sph = ctx.clone();
     let ctx_empty = ctx.clone();
-    let ctx_a11y = ctx.clone();
+    let ctx_search_label = ctx.clone();
     let ctx_change = ctx.clone();
 
     SearchableSelect::new(options, selected)
-        .placeholder(move || SharedString::from(ctx_ph.tr("mappings.select_output")))
+        .action_label(move || SharedString::from(ctx_ph.tr("mappings.entry_manual")))
         .search_placeholder(move || SharedString::from(ctx_sph.tr("mappings.search_output")))
         .empty_message(move || SharedString::from(ctx_empty.tr("mappings.no_output_matches")))
-        .accessibility_label(move || {
-            SharedString::from(ctx_a11y.tr_object("a11y.output", &selected_label.get()))
+        .search_accessibility_label(move || {
+            SharedString::from(ctx_search_label.tr("mappings.search_output"))
         })
         .menu_width(rems(20.0))
         .disabled(busy)
@@ -909,12 +798,7 @@ fn render_output_modifiers(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
     let alt = computed(move || ui.with(|p| p.mapping.alt));
     let meta = computed(move || ui.with(|p| p.mapping.meta));
 
-    let mut row = view()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .gap(rems(0.5))
-        .flex_shrink_0();
+    let mut row = view().flex_row().flex_wrap().items_center().gap(rems(0.5));
     let labels = modifier_labels(ModifierSet {
         ctrl: true,
         shift: true,
@@ -925,66 +809,24 @@ fn render_output_modifiers(ctx: &UiContext, busy: Memo<bool>) -> AnyElement {
     {
         let ctx_mod = ctx.clone();
         row = row.child(
-            checkbox()
+            checkbox_row(checked_memo)
                 .test_id(&format!("output-modifier-{idx}"))
-                .checked(checked_memo)
                 .disabled(busy)
                 .accessibility_label(label.clone())
                 .on_change(move |next: &bool| {
                     ctx_mod.set_mapping_modifier(idx, *next);
                 })
-                .flex_row()
-                .items_center()
-                .gap(rems(0.25))
+                .w(Length::Auto)
+                .px(rems(0.375))
+                .py(rems(0.5))
+                .gap(rems(0.375))
                 .rounded(px(RADIUS_SM_PT))
-                .select_none()
-                .focus_visible(|s| {
-                    s.ring(px(2.0))
-                        .ring_color(adaptive_color(|p| p.ring))
-                        .ring_offset(px(1.0))
-                        .ring_offset_color(adaptive_color(|p| p.background))
-                })
-                .disabled_style(|s| s.opacity(0.5))
-                .indicator_style(|s| {
-                    s.size(rems(1.0))
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(RADIUS_SM_PT))
-                        .bg(adaptive_color(|p| p.group_box))
-                        .border_1()
-                        .border_color(adaptive_color(|p| p.input))
-                        .checked(|c| {
-                            c.bg(adaptive_color(|p| p.primary))
-                                .border_color(adaptive_color(|p| p.primary))
-                        })
-                        .transition_colors()
-                        .duration(120.0)
-                })
-                .indicator(when(checked_memo, || {
-                    icon(IconName::Check)
-                        .xsmall()
-                        .color(adaptive_color(|p| p.primary_foreground))
-                }))
                 .child(
                     text(label)
-                        .text_size(CONTROL)
+                        .text_size(BODY_SMALL)
                         .text_color(adaptive_color(|p| p.foreground)),
                 ),
         );
     }
     row.into_element()
-}
-
-fn field_title(label: impl IntoReactive<SharedString>) -> Text {
-    text(label)
-        .text_size(BODY_SMALL)
-        .text_color(adaptive_color(|p| p.foreground))
-}
-
-fn field_block(label: impl IntoReactive<SharedString>, control: impl IntoElement) -> View {
-    view()
-        .w_full()
-        .gap(rems(0.5))
-        .child(field_title(label))
-        .child(control)
 }

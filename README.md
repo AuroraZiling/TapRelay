@@ -8,6 +8,8 @@
 
 <p align="center">
   <a href="https://github.com/AuroraZiling/TapRelay/releases/latest"><img src="https://img.shields.io/github/v/release/AuroraZiling/TapRelay?style=flat-square" alt="Latest release"></a>
+  <a href="#platforms"><img src="https://img.shields.io/badge/Windows-x64-0078D4?style=flat-square" alt="Windows x64"></a>
+  <a href="#platforms"><img src="https://img.shields.io/badge/macOS-Apple%20Silicon%20%C2%B7%20beta-555555?style=flat-square" alt="macOS on Apple Silicon (beta)"></a>
   <a href="rust-toolchain.toml"><img src="https://img.shields.io/badge/Rust-nightly-CE422B?style=flat-square" alt="Rust nightly"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0--only-green?style=flat-square" alt="License: GPL-3.0-only"></a>
 </p>
@@ -16,101 +18,124 @@
   English · <a href="README.zh-cn.md">简体中文</a>
 </p>
 
-> TapRelay lets you control a phone, tablet, or other compatible device over Bluetooth using your computer’s keyboard and mouse. Map shortcuts or mouse buttons to media controls and remote key presses, or pass through your keyboard and mouse input to the other device.
+<p align="center">
+  <a href="https://taprelay.ziling.moe/en/">Website</a> ·
+  <a href="https://github.com/AuroraZiling/TapRelay/releases/latest"><strong>Download</strong></a> ·
+  <a href="https://taprelay.ziling.moe/en/faq/">FAQ</a> ·
+  <a href="https://taprelay.ziling.moe/en/changelog/">Changelog</a> ·
+  <a href="https://taprelay.ziling.moe/en/privacy/">Privacy</a>
+</p>
 
-## ⭐ Features
+Pause a video guide on your tablet with a mouse button while gaming on your PC. TapRelay processes keyboard and mouse input on your computer and sends commands directly to your phone or tablet over Bluetooth. Only the computer needs TapRelay.
 
-- 🎵 Bluetooth media controls
-- ⌨️ Custom shortcuts and receiver-key mappings
-- 🗂️ Application scopes that follow the foreground app
-- 🖱️ Full keyboard and mouse passthrough
+<p align="center">
+  <a href=".github/assets/overview-en.png"><img src=".github/assets/overview-en.png" alt="TapRelay Overview with an iPad selected and enabled shortcuts grouped by scope" width="800"></a>
+</p>
 
-## 📷 Screenshot
+## ⭐ What you can do
 
-<a href=".github/assets/overview-en.webp"><img src=".github/assets/overview-en.webp" alt="overview" width="640"></a>
+The screenshots use an example setup. You choose the shortcuts.
 
-⭐ If you find TapRelay useful, [give it a star](https://github.com/AuroraZiling/TapRelay).
+- **Control playback.** Set mouse side button 2 to play or pause. Bind side button 1 to skip tracks with a tap and fast-forward with a long press.
+- **Map a shortcut.** In **Bindings → Custom mappings**, map `Shift + Side button 2` to the right arrow key. Use it to skip ahead in a player that supports that key.
+- **Choose where it works.** Group your browsers in **App Groups** and select that group as the mapping’s **Scope**. The shortcut now works only when a browser in that group is in the foreground on your computer.
+- **Type and click on the receiver (Windows).** In **Bindings → Built-in → TapRelay controls**, assign and enable a **Toggle passthrough** shortcut. Press it to switch over and **press it again to return**. **Overview** shows the exit shortcut during passthrough.
 
-## 🖥️ Requirements
+<details>
+<summary>View the App Groups screenshot</summary>
 
-- Windows x64, or an Apple Silicon Mac running macOS 14 or later.
-- A Bluetooth adapter and driver that support Bluetooth Low Energy (BLE) peripheral mode.
-- A receiver that accepts media controls over BLE HID.
-- For custom mappings and passthrough, the receiver must also support the corresponding Bluetooth HID keyboard or mouse input.
+<a href=".github/assets/groups-en.png"><img src=".github/assets/groups-en.png" alt="App Groups with Edge, Chrome and Aside selected for the Browsers group" width="800"></a>
 
-## 🚀 Download and use
+</details>
 
-### Windows
+<a id="platforms"></a>
 
-1. Run `TapRelay_<version>_Windows_x64_Setup.exe` from [Releases](https://github.com/AuroraZiling/TapRelay/releases) to install for your user account. For a portable copy, extract the Windows ZIP to a writable folder and run `TapRelay.exe` there.
-2. Open TapRelay. The installer does not need administrator access, but the app requests it by default. If you cancel the request, it continues without elevation, but shortcuts may not work in applications running as administrator.
-3. Pair your receiver in Bluetooth settings, connect to the PC from the receiver, then choose **Use device** in the setup wizard.
-4. Choose **Add shortcut** and press the keys or mouse button you want to use for Play/Pause. You can also keep a saved shortcut or choose **Set up later**.
-5. Start playback on the receiver and try your shortcut. If no shortcut is active, choose **Send Play/Pause** to test playback directly.
+## 🖥️ Platform support
 
-### macOS
+| Feature | Windows x64 | macOS 14+ on Apple Silicon (beta) |
+| --- | --- | --- |
+| Media controls | Supported | Supported |
+| Custom mappings and app groups | Supported | Awaiting hardware testing |
+| Full keyboard and mouse passthrough | Supported | Incomplete |
+| Installer and in-app updates | Supported | Supported |
 
-The macOS port is [still in progress](docs/migration-progress.md).
+Your computer’s Bluetooth adapter and driver must support **Bluetooth Low Energy (BLE) peripheral mode**. The receiver needs BLE HID media controls plus keyboard or mouse support for mappings and passthrough.
 
-1. Download `TapRelay_<version>_macOS_arm64.pkg` from [Releases](https://github.com/AuroraZiling/TapRelay/releases) (Apple Silicon Macs only).
-2. Open the installer and choose Applications for all users or just for yourself.
-3. Open TapRelay and follow the prompts to allow Bluetooth, Accessibility and Input Monitoring.
-4. In the receiver’s Bluetooth settings, pair and connect to the Mac, then choose **Use device** in the setup wizard.
-5. Choose **Add shortcut** and press the keys or mouse button you want to use for Play/Pause. You can also keep a saved shortcut or choose **Set up later**.
-6. Start playback on the receiver and try your shortcut. If no shortcut is active, choose **Send Play/Pause** to test playback directly.
+Compatibility varies by adapter, driver, receiver and app. See [macOS support status](docs/migration-progress.md) for input device requirements and features awaiting testing.
 
-### Check for updates
+## 🚀 Download and install
 
-TapRelay checks for stable releases shortly after startup and every 24 hours while running. Under **Settings → About**, you can turn off automatic checks or check manually at any time. When an update is offered, you can read its release notes before deciding. An installed copy shows the download size and waits for confirmation before downloading that version, saving your settings and restarting. A Windows portable copy opens the ZIP for that version instead; quit TapRelay before replacing the executable.
+Choose your file from the [latest release](https://github.com/AuroraZiling/TapRelay/releases/latest).
 
-**Remind me later** dismisses this offer until the next check. **Skip this version** suppresses automatic reminders for that version only; a manual check still shows it.
+### Windows x64
 
-## ⚙️ Settings and environment
+- Run `TapRelay_<version>_Windows_x64_Setup.exe` to install for your account. For a portable copy, extract the Windows ZIP to a writable folder and run `TapRelay.exe`.
+- Setup needs no administrator access. TapRelay requests it by default at startup. If you decline, shortcuts may not work in elevated apps.
 
-- On Windows, Setup installs the app in `%LOCALAPPDATA%\TapRelay`. Your `config.json` and `logs/` live in `%APPDATA%\TapRelay` and are kept when you uninstall. The portable version stores them beside `TapRelay.exe` instead.
-- On macOS, open their folders from Settings.
-- The default log level is `info`. To record more detail when troubleshooting, run `TapRelay.exe --log-level debug`. Available levels are `off`, `error`, `warn`, `info`, `debug`, and `trace`.
-- A device shown as paired or connected in system Bluetooth settings may not yet be able to receive TapRelay commands. If TapRelay reports that the session is not ready, connect to your computer from the receiver's Bluetooth settings, then check the status in TapRelay again.
-- When reporting a connection problem, choose **Copy diagnostics** on the receiver page or startup error screen and paste the summary into your report. It includes Bluetooth and HID status, but no device names, addresses or input history.
+### macOS 14 or later · Apple Silicon
 
-## ⚠️ Limitations
+- Open `TapRelay_<version>_macOS_arm64.pkg` and install for all users or just yourself. Allow Bluetooth, Accessibility and Input Monitoring when prompted.
+- For **Intel Macs running macOS 14 or later**, the last x64 build is [v0.6.2](https://github.com/AuroraZiling/TapRelay/releases/tag/v0.6.2). For **macOS 13**, choose the matching package from [v0.5.0](https://github.com/AuroraZiling/TapRelay/releases/tag/v0.5.0).
 
-- With passthrough off, only the main key or mouse button of a matching shortcut is blocked; modifiers (Shift, Ctrl, Alt and Win on Windows; Shift, Control, Option and Command on Mac) still reach the local application. For example, a `Ctrl+P` binding blocks `P`, not Ctrl. Alt or Win combinations may still open system menus or trigger other local system actions.
-- Test with your own receiver, Bluetooth adapter, driver and games to confirm compatibility.
+## 🎬 Try your first shortcut
+
+1. Open TapRelay. In your phone or tablet’s Bluetooth settings, pair with the computer and connect to it.
+2. In the setup wizard, choose **Use device** next to your receiver. If it’s missing, choose **Refresh devices**.
+3. Choose **Add shortcut** and press a key, a combination or a mouse side button for Play/Pause. You can also keep a saved shortcut or choose **Set up later**.
+4. Start a video on the receiver. Choose **Start listening** if prompted, then press your shortcut to pause. If no shortcut is active, choose **Send Play/Pause**.
+
+Left and right mouse buttons need a modifier such as Shift to trigger a shortcut. Middle and side buttons work on their own. With passthrough off, TapRelay blocks only the main key or button. For example, `Ctrl+P` still sends Ctrl to the local app. Alt or Win may open system menus.
+
+## 🔎 Troubleshooting
+
+- **Paired but no response?** Reconnect from the receiver’s Bluetooth settings. Once ready, try **Overview → Test Play/Pause**. If it works, check that TapRelay is listening and that the shortcut is enabled for the current app.
+- **Reporting a connection issue?** Choose **Receiver → … (More actions) → Copy diagnostics**, or use **Copy diagnostics** on the startup error screen. The summary includes Bluetooth and HID status and omits device names, addresses and input history. Review and redact any logs or screenshots before sharing.
+
+## ⚙️ Updates and local files
+
+By default, TapRelay checks for stable releases shortly after startup and every 24 hours while running. In **Settings → About & updates**, you can disable automatic checks, check manually or run setup again.
+
+Read the release notes before updating. Installed copies show the download size and wait for confirmation before downloading, saving settings and restarting. The Windows portable version opens a ZIP download. Quit TapRelay before replacing the executable.
+
+**Remind me later** defers the offer until the next check. **Skip this version** hides automatic reminders for that version only. A manual check still shows it.
+
+<details>
+<summary>Find settings and logs</summary>
+
+- **Windows installation.** The app lives in `%LOCALAPPDATA%\TapRelay`. Your `config.json` and `logs/` stay in `%APPDATA%\TapRelay` after uninstall.
+- **Windows portable.** Both are next to `TapRelay.exe`.
+- **macOS.** Find settings in `~/Library/Application Support/TapRelay/config.json` and logs in `~/Library/Logs/TapRelay/`.
+
+Open **Settings → About & updates → Log folder**. For more detail, quit TapRelay and run `TapRelay.exe --log-level debug` on Windows or `open -a TapRelay --args --log-level debug` on macOS. Available levels are `off`, `error`, `warn`, `info` (default), `debug` and `trace`.
+
+</details>
 
 <a id="build"></a>
 
 ## 🛠️ Build
 
-To build on Windows x64, install:
+On Windows x64, install rustup and Visual Studio Build Tools with the **Desktop development with C++** workload, including MSVC and a Windows SDK that provides `rc.exe` and `fxc.exe`.
 
-- rustup to install and manage Rust toolchains.
-- Visual Studio Build Tools with the **Desktop development with C++** workload, including MSVC and a Windows SDK (providing `rc.exe` and `fxc.exe`).
-
-From the repository root, install the nightly toolchain specified in `rust-toolchain.toml` and run the app:
+From the repository root, install the nightly toolchain specified in `rust-toolchain.toml` and run the app.
 
 ```powershell
 rustup toolchain install
 cargo run --locked -p taprelay-app
 ```
 
-For full debug symbols, add `--profile debugging` to the run command.
-
-Build the Windows release executable with the same command as CI:
+Add `--profile debugging` for full debug symbols. For `target/release/taprelay.exe`, use the same command as CI.
 
 ```powershell
 cargo build --release --locked -p taprelay-app --bin taprelay
 ```
 
-The output is `target/release/taprelay.exe`.
-
 For macOS, see the [build guide](docs/macos.md).
 
 ## 💬 Feedback and contributions
 
-Submit bugs and feature requests to [Issues](https://github.com/AuroraZiling/TapRelay/issues).<br>
-Read the [Contributing guide](CONTRIBUTING.md) before submitting changes.<br>
-Follow the [Code of conduct](CODE_OF_CONDUCT.md) when participating in discussions.
+- [Report a bug or request a feature](https://github.com/AuroraZiling/TapRelay/issues). For security issues, follow the [private reporting instructions](SECURITY.md).
+- Read the [contributing guide](CONTRIBUTING.md) and [code of conduct](CODE_OF_CONDUCT.md).
+- ⭐ If you find TapRelay useful, [give it a star](https://github.com/AuroraZiling/TapRelay).
 
 ## 💖 Acknowledgements
 
@@ -118,8 +143,6 @@ Follow the [Code of conduct](CODE_OF_CONDUCT.md) when participating in discussio
 - My computer: thank you for providing a reliable Windows test environment.
 - Tibo: thank you to the Chief Reset Officer for supporting my Codex usage quota.
 - [@DearVa](https://github.com/DearVa)
-
-## 🚨 Compatibility
 
 ![Works on My Machine](.github/assets/works-on-my-machine.webp)
 
